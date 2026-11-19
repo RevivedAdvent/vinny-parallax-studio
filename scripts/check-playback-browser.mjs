@@ -23,7 +23,7 @@ try {
     await page.locator(`[data-tab="${tab}"]`).click();
     await page.evaluate(() => window.cameraStudio.renderTime(239 / 24));
     await page.locator('#play').click();
-    await page.waitForFunction(() => Number(document.querySelector('#scrub').value) === 10 && document.querySelector('#play').textContent === '▶', null, {timeout: 3000});
+    await page.waitForFunction(() => Number(document.querySelector('#scrub').value) === 10 && document.querySelector('#play').ariaLabel === 'Play', null, {timeout: 3000});
     assert.equal(await page.locator('#scrub').inputValue(), '10', `${tab} advances from frame 239 to frame 240`);
     await page.locator('#play').click();
     await page.waitForFunction(() => Number(document.querySelector('#scrub').value) < 1, null, {timeout: 3000});
@@ -47,7 +47,7 @@ try {
   assert.equal(await page.locator('#scrub').inputValue(), '239', 'Story End seeks to frame 239');
   await page.keyboard.press('ArrowLeft');
   await page.locator('#play').click();
-  await page.waitForFunction(() => document.querySelector('#scrub').value === '239' && document.querySelector('#play').textContent === '▶', null, {timeout: 3000});
+  await page.waitForFunction(() => document.querySelector('#scrub').value === '239' && document.querySelector('#play').ariaLabel === 'Play', null, {timeout: 3000});
   await page.locator('#play').click();
   await page.waitForFunction(() => Number(document.querySelector('#scrub').value) < 24, null, {timeout: 3000});
   await page.locator('#play').click();

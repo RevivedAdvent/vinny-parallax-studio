@@ -162,6 +162,7 @@ try {
   // or squeezing the slider, even in the narrower responsive inspector.
   for (const width of [1100, 1400, 1920]) {
     await page.setViewportSize({ width, height: 900 });
+    if (width === 1100) await page.locator('#show-inspector').click();
     const controls = await page.evaluate(() => {
       const panel = document.querySelector('#context-inspector').getBoundingClientRect();
       const samples = { x: '-1920', y: '-1080', scale: '1.1465', rotation: '-180.5', opacity: '100' };
@@ -186,7 +187,7 @@ try {
     });
     assert.equal(controls.length, 5);
     for (const control of controls) {
-      assert.ok(control.rightGap >= 10 && control.sliderWidth >= 70 && control.boxWidth < 84 && control.sliderGap >= 10 &&
+      assert.ok(control.rightGap >= 10 && control.sliderWidth >= 70 && control.boxWidth >= 112 && control.sliderGap >= 8 &&
         control.textAlign === 'left' && control.inputWidth >= control.sampleWidth && control.unitFits && control.stepsFit,
         `transform ${control.key} fits at ${width}px: ${JSON.stringify(control)}`);
     }
@@ -374,7 +375,10 @@ try {
   assert.equal(fitLevel, '100%', 'the entire fitted canvas is 100% at the default view');
   assert.equal(await page.locator('#format').isVisible(), false, 'preview format overlay is hidden');
   const backgroundColors = await page.evaluate(() => Object.fromEntries(['body', '.appbar', '.workspace-nav', '.side-nav', '.context-inspector', '.viewer'].map(selector => [selector, getComputedStyle(document.querySelector(selector)).backgroundColor])));
-  assert.ok(Object.values(backgroundColors).every(color => color === 'rgb(0, 0, 0)'), `workspace surfaces are black: ${JSON.stringify(backgroundColors)}`);
+  assert.equal(backgroundColors['.viewer'], 'rgb(0, 0, 0)', 'artwork sits on a neutral black canvas');
+  assert.equal(backgroundColors['.appbar'], backgroundColors['.workspace-nav'], 'header and navigation share the same chrome surface');
+  assert.equal(backgroundColors['.side-nav'], backgroundColors['.context-inspector'], 'both control panels share a surface');
+  assert.notEqual(backgroundColors['.side-nav'], backgroundColors['.viewer'], 'control panels read separately from the canvas');
   const helpPosition = await page.evaluate(() => {
     const panel = document.querySelector('.side-nav').getBoundingClientRect();
     const help = document.querySelector('.arrange-help').getBoundingClientRect();
@@ -440,7 +444,7 @@ try {
   assert.deepEqual(await layout(), baseline, 'the preview keeps its size after every editing gesture');
 
   // ---- other viewport sizes keep their layout ----
-  for (const [width, height, expected] of [[1920, 1080, { viewer: [1332, 922], canvas: [1330, 748], side: 240, inspector: 300 }], [1100, 800, { viewer: [592, 642], canvas: [590, 332], side: 200, inspector: 260 }]]) {
+  for (const [width, height] of [[1920, 1080], [1100, 800]]) {
     const sized = await runtime.browser.newPage({ viewport: { width, height } });
     sized.on('pageerror', error => errors.push(error.message));
     await sized.goto(runtime.url);
@@ -455,7 +459,14 @@ try {
       const canvas = document.querySelector('#canvas-host canvas');
       return { viewer: rect('#viewer'), canvas: [canvas.clientWidth, canvas.clientHeight], side: rect('.side-nav')[0], inspector: rect('#context-inspector')[0] };
     });
-    assert.deepEqual(measured, expected, `preview layout holds at ${width}x${height}`);
+    if (width === 1920) {
+      assert.deepEqual(measured, { viewer: [1332, 922], canvas: [1330, 748], side: 240, inspector: 300 });
+    } else {
+      assert.ok(measured.viewer[0] > 592, 'tablet keeps more horizontal space for the preview');
+      assert.equal(measured.inspector, 0, 'tablet opens one panel at a time');
+      assert.ok(Math.abs(measured.canvas[0] / measured.canvas[1] - 16 / 9) < 0.01, 'tablet canvas remains fitted');
+      assert.ok(measured.side > 0, 'layer controls start available on tablet');
+    }
     await sized.locator('[data-tool="select"]').click();
     await sized.waitForFunction(() => document.querySelector('.zoom-level').textContent === '100%');
     await sized.close();

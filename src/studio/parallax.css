@@ -10,7 +10,7 @@
 .parallax-pane .panel-heading{margin-top:14px}
 .parallax-layers{border:1px solid #3a4438;border-radius:5px;padding:8px;margin:8px 0;display:grid;gap:4px}
 .parallax-layers legend{font-size:11px;letter-spacing:1.2px;color:var(--muted);padding:0 4px}
-.parallax-item{display:flex;justify-content:space-between;gap:8px;align-items:center;border:1px solid #414a3c;border-left:3px solid #8a9a7a;border-radius:5px;padding:7px 8px;background:#161d17;margin-bottom:6px}
+.parallax-item{display:flex;justify-content:space-between;gap:8px;align-items:center;border:1px solid var(--stroke);border-radius:5px;padding:7px 8px;background:var(--surface-raised);margin-bottom:6px}
 .parallax-item.selected{border-color:var(--gold);background:#293024}
 .parallax-item b{display:block;font-size:12.5px}
 .parallax-item small{display:block;color:var(--muted);font-size:11px;margin-top:3px;line-height:1.4}

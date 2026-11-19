@@ -18,11 +18,15 @@ export interface MenuItem {
 }
 
 let openMenu: HTMLElement | null = null;
+let menuTrigger: HTMLElement | undefined;
 let dismiss: ((event: Event) => void) | null = null;
 
-export function closeMenu() {
+export function closeMenu(restoreFocus = false) {
   openMenu?.remove();
   openMenu = null;
+  menuTrigger?.setAttribute('aria-expanded', 'false');
+  if (restoreFocus) menuTrigger?.focus({ preventScroll: true });
+  menuTrigger = undefined;
   if (dismiss) {
     document.removeEventListener('pointerdown', dismiss, true);
     document.removeEventListener('keydown', dismiss, true);
@@ -36,7 +40,7 @@ export function closeMenu() {
  * Show a floating menu anchored to a point (viewport coordinates) or an element.
  * Menus close on outside pointerdown, Escape, scroll and resize.
  */
-export function showMenu(anchor: { x: number; y: number } | HTMLElement, items: MenuItem[], options: { label?: string } = {}) {
+export function showMenu(anchor: { x: number; y: number } | HTMLElement, items: MenuItem[], options: { label?: string; trigger?: HTMLElement } = {}) {
   closeMenu();
   const menu = document.createElement('div');
   menu.className = 'context-menu';
@@ -57,11 +61,12 @@ export function showMenu(anchor: { x: number; y: number } | HTMLElement, items: 
     button.type = 'button';
     button.className = 'context-menu-item' + (item.danger ? ' danger' : '');
     button.setAttribute('role', 'menuitem');
+    button.tabIndex = -1;
     if (item.id) button.dataset.menu = item.id;
     button.disabled = item.disabled === true;
     if (item.checked) button.setAttribute('aria-checked', 'true');
     button.innerHTML = `<span class="menu-icon">${item.icon ? icons[item.icon] : ''}</span><span class="menu-label">${escapeHtml(item.label ?? '')}</span>${item.shortcut ? `<kbd>${escapeHtml(item.shortcut)}</kbd>` : ''}`;
-    if (item.run) button.onclick = () => { closeMenu(); item.run!(); };
+    if (item.run) button.onclick = () => { closeMenu(true); item.run!(); };
     if (item.children?.length) {
       const group = document.createElement('div');
       group.className = 'context-menu-group';
@@ -70,9 +75,10 @@ export function showMenu(anchor: { x: number; y: number } | HTMLElement, items: 
         childButton.type = 'button';
         childButton.className = 'context-menu-item';
         childButton.setAttribute('role', 'menuitem');
+        childButton.tabIndex = -1;
         childButton.disabled = child.disabled === true;
         childButton.innerHTML = `<span class="menu-icon">${child.icon ? icons[child.icon] : ''}</span><span class="menu-label">${escapeHtml(child.label ?? '')}</span>`;
-        if (child.run) childButton.onclick = () => { closeMenu(); child.run!(); };
+        if (child.run) childButton.onclick = () => { closeMenu(true); child.run!(); };
         group.append(childButton);
       }
       menu.append(button, group);
@@ -82,6 +88,8 @@ export function showMenu(anchor: { x: number; y: number } | HTMLElement, items: 
   }
   document.body.append(menu);
   openMenu = menu;
+  menuTrigger = options.trigger;
+  menuTrigger?.setAttribute('aria-expanded', 'true');
 
   const rect = anchor instanceof HTMLElement ? anchor.getBoundingClientRect() : { left: anchor.x, top: anchor.y, right: anchor.x, bottom: anchor.y, width: 0, height: 0 };
   const size = menu.getBoundingClientRect();
@@ -90,15 +98,24 @@ export function showMenu(anchor: { x: number; y: number } | HTMLElement, items: 
   if (top + size.height > window.innerHeight - 8) top = Math.max(8, rect.top - size.height - 4);
   menu.style.left = `${Math.round(left)}px`;
   menu.style.top = `${Math.round(top)}px`;
-  menu.querySelector<HTMLButtonElement>('button:not([disabled])')?.focus({ preventScroll: true });
+  const menuItems = [...menu.querySelectorAll<HTMLButtonElement>('button:not([disabled])')];
+  menuItems[0]?.focus({ preventScroll: true });
 
   dismiss = event => {
     if (event instanceof KeyboardEvent) {
-      if (event.key !== 'Escape') return;
-      event.preventDefault();
-      const trigger = (menu.dataset.trigger ? document.getElementById(menu.dataset.trigger) : null);
-      closeMenu();
-      trigger?.focus();
+      if (event.key === 'Escape' || event.key === 'Tab') {
+        if (event.key === 'Escape') event.preventDefault();
+        closeMenu(true);
+        return;
+      }
+      const index = menuItems.indexOf(document.activeElement as HTMLButtonElement);
+      const count = menuItems.length;
+      const next = ({ ArrowDown: (index + 1) % count, ArrowUp: (index + count - 1) % count,
+        Home: 0, End: count - 1 } as Record<string, number>)[event.key];
+      if (index >= 0 && next !== undefined) {
+        event.preventDefault();
+        menuItems[next]?.focus();
+      }
       return;
     }
     if (event instanceof PointerEvent && menu.contains(event.target as Node)) return;

@@ -4,6 +4,7 @@ import { moveNames, basicMoves, spatialMoves, advancedMoves, type CameraMove, ty
 import { renderTimeline, updateTimelineTime } from './timeline.ts';
 import { scenePoint, type Point, type View } from './coordinates.ts';
 import { bindNumberSteppers, numberFieldHtml } from './number-stepper.ts';
+import { icons } from './icons.ts';
 
 // Moves whose X/Y fields are screen or target coordinates, so a picked point can fill them.
 const pickable:(CameraMoveType|'static')[]=['push','pull','zoom','pan','tilt','truck','pedestal','diagonal','crane','tracking','dutch','dollyZoom','orbit'];
@@ -35,9 +36,9 @@ export function createAnimateWorkspace(options: {
     if(sceneId!==options.getSceneKey()){sceneId=options.getSceneKey();selected='';preset='push';picked=null;stopPicker();}
     const move=cfg.cameraMoves?.find(m=>m.id===selected);
     if(selected&&!move)selected='';
-    const card=(id:CameraMoveType)=>`<button data-preset="${id}" class="camera-card ${preset===id?'selected':''}"><b>${moveNames[id]}</b><span>${descriptions[id]}</span></button>`;
+    const card=(id:CameraMoveType)=>`<button type="button" data-preset="${id}" class="camera-card ${preset===id?'selected':''}" aria-pressed="${preset===id}"><b>${moveNames[id]}</b><span>${descriptions[id]}</span></button>`;
     $('animation-targets').innerHTML=`<div class="camera-catalogue">
-      <button data-preset="static" class="camera-card ${preset==='static'?'selected':''}"><b>Static / locked-off</b><span>No camera movement.</span></button>
+      <button type="button" data-preset="static" class="camera-card ${preset==='static'?'selected':''}" aria-pressed="${preset==='static'}"><b>Static / locked-off</b><span>No camera movement.</span></button>
       ${basicMoves.map(card).join('')}</div>`;
     $('spatial-moves-targets').innerHTML=`<div class="camera-catalogue">${spatialMoves.map(card).join('')}</div>`;
     $('advanced-moves-targets').innerHTML=`<div class="camera-catalogue">${advancedMoves.map(card).join('')}</div>`;
@@ -59,7 +60,7 @@ export function createAnimateWorkspace(options: {
         ${input('effect-duration','Duration · seconds',current?.duration??Math.min(preset==='whip'?.35:preset==='impact'?.6:3,sceneDuration(cfg)),0,sceneDuration(cfg))}
         ${preset==='push'||preset==='pan'||(!legacy&&(preset==='pull'||preset==='zoom'))?input('camera-x',preset==='zoom'?'Anchor X · pixels':'Target X · pixels',current?.x??cfg.width/2,0,cfg.width):''}
         ${preset==='push'||preset==='tilt'||(!legacy&&(preset==='pull'||preset==='zoom'))?input('camera-y',preset==='zoom'?'Anchor Y · pixels':'Target Y · pixels',current?.y??cfg.height/2,0,cfg.height):''}
-        ${picked&&pickable.includes(preset)&&!(legacy&&(preset==='pull'||preset==='zoom'))?`<button id="use-picked-point" type="button" class="outline">Use picked point · ${picked.x}, ${picked.y}</button>`:''}
+        ${pickable.includes(preset)&&!(legacy&&(preset==='pull'||preset==='zoom'))?`<div class="camera-point-tools"><button id="inspector-coordinate-picker" type="button" aria-pressed="${picking}">Pick a point from preview</button>${picked?`<button id="use-picked-point" type="button" class="outline">Use picked point · ${picked.x}, ${picked.y}</button>`:''}</div>`:''}
         ${preset==='tracking'?`<label class="field">Target layer<select id="track-layer">${cfg.layers.map(l=>`<option value="${escape(l.id)}" ${l.id===(current?.layerId)?'selected':''}>${escape(l.name)}</option>`).join('')}</select></label>`:''}
         ${preset==='reveal'?`<fieldset class="reveal-layers"><legend>Layers to move aside</legend>${cfg.layers.map(l=>`<label class="field"><span>${escape(l.name)}</span><input type="checkbox" name="reveal-layer" value="${escape(l.id)}" ${(current?.layerIds??[]).includes(l.id)?'checked':''}></label>`).join('')}</fieldset>`:''}
         ${preset==='truck'||preset==='diagonal'||preset==='tracking'?input('camera-x',preset==='tracking'?'Screen X · pixels':'Target X · pixels',current?.x??cfg.width/2,0,cfg.width):''}
@@ -79,7 +80,12 @@ export function createAnimateWorkspace(options: {
         ${!legacy&&(preset==='push'||preset==='pull')?input('camera-travel','Travel · %',100*(current?.travel??.2),0,35):''}
         ${preset==='zoom'||(legacy&&(preset==='push'||preset==='pull'))?input('camera-scale','End scale · ×',current?.scale??(preset==='pull'?.8:1.2),preset==='push'?1:.25,preset==='pull'?1:4):''}
         <p class="animation-note">${preset==='handheld'||preset==='impact'?'This effect fades to zero at the end.':preset==='whip'?'The whip accelerates and settles; blur is temporary.':'Moves hold their final position.'}</p>
-        <div class="row-actions"><button class="outline" type="submit">${current?'Update movement':'Add movement'}</button>${current?'<button type="button" id="camera-add-another">＋ Add another</button><button type="button" id="cancel-edit">Cancel edit</button>':''}</div><p class="animation-note">The same movement can be added more than once; each copy keeps its own timing.</p></form>`;
+        <div class="row-actions"><button class="outline" type="submit">${current?'Update movement':'Add movement'}</button>${current?`<button type="button" id="camera-add-another">${icons.add} Add another</button><button type="button" id="cancel-edit">Cancel edit</button>`:''}</div></form>`;
+      const inspectorPicker=$('inspector-coordinate-picker');
+      if (inspectorPicker) inspectorPicker.onclick=()=>{
+        $('coordinate-picker').click();
+        if (picking) $('viewer').scrollIntoView({block:'nearest'});
+      };
       if(current)$('cancel-edit').onclick=()=>{selected='';render();};
       if(current)$('camera-add-another').onclick=()=>{selected='';render();};
       updatePickedButton();
@@ -127,7 +133,7 @@ export function createAnimateWorkspace(options: {
     if(!picked||!pickable.includes(preset))return;
     const form=$('effect-form'), target=$('camera-look-y')||$('camera-y')||$('camera-x');if(!form||!target)return;
     let button=$<HTMLButtonElement>('use-picked-point');
-    if(!button){button=document.createElement('button');button.id='use-picked-point';button.type='button';button.className='outline';target.closest('label')?.insertAdjacentElement('afterend',button);}
+    if(!button){button=document.createElement('button');button.id='use-picked-point';button.type='button';button.className='outline';form.querySelector('.camera-point-tools')?.append(button);}
     button.textContent=`Use picked point · ${picked.x}, ${picked.y}`;
     button.onclick=()=>{if($('camera-look-x')){$<HTMLInputElement>('camera-look-x').value=String(picked!.x);$<HTMLInputElement>('camera-look-y').value=String(picked!.y);}else{if($('camera-x'))$<HTMLInputElement>('camera-x').value=String(picked!.x);if($('camera-y'))$<HTMLInputElement>('camera-y').value=String(picked!.y);}};
   }
@@ -143,21 +149,27 @@ export function createAnimateWorkspace(options: {
   }
   const display=(n:number)=>String(Number(n.toPrecision(12)));
   function updateTime() {
-    const applied=$('animate-clock');if(applied)applied.textContent=`${options.getTime().toFixed(2)}s / ${sceneDuration(options.getScene()).toFixed(2)}s`;
-    const clock=$('timeline-clock');if(!clock)return;
     const seconds=options.getTime(),duration=sceneDuration(options.getScene());
-    clock.textContent=`${seconds.toFixed(2)}s / ${duration.toFixed(2)}s`;
-    updateTimelineTime($('effects-list'),seconds,duration);
+    const label=`${seconds.toFixed(2)}s / ${duration.toFixed(2)}s`;
+    for (const id of ['animate-clock','timeline-clock']) {
+      const el=$(id);
+      if (el?.textContent!==label) el.textContent=label;
+    }
+    if ($('app').dataset.workspace==='effects') updateTimelineTime($('effects-list'),seconds,duration);
+  }
+  function syncPickerState() {
+    $('coordinate-picker')?.setAttribute('aria-pressed',String(picking));
+    $('inspector-coordinate-picker')?.setAttribute('aria-pressed',String(picking));
   }
   function stopPicker(){
     picking=false;const button=$<HTMLButtonElement>('coordinate-picker');if(!button)return;
-    button.setAttribute('aria-pressed','false');$('canvas-host').classList.remove('picking');$('coordinate-overlay').hidden=true;
-    $('coordinate-readout').textContent=picked?`Picked X: ${picked.x}, Y: ${picked.y}. Use this point in Camera Movements.`:'Turn on the picker, then hover over the preview.';
+    syncPickerState();$('canvas-host').classList.remove('picking');$('coordinate-overlay').hidden=true;
+    $('coordinate-readout').textContent=picked?`Picked X: ${picked.x}, Y: ${picked.y}. Use this point in Camera Movements.`:'Turn on the picker, then select a point in the preview.';
   }
   function bindPicker(){
     const host=$('canvas-host'),button=$<HTMLButtonElement>('coordinate-picker'),readout=$('coordinate-readout'),overlay=$('coordinate-overlay');
     const show=(message:string)=>{readout.textContent=message;overlay.textContent=message;};
-    button.onclick=()=>{if(picking){stopPicker();return;}picking=true;button.setAttribute('aria-pressed','true');host.classList.add('picking');overlay.hidden=false;show('Hover over the image; click to select a point.');};
+    button.onclick=()=>{if(picking){stopPicker();return;}picking=true;syncPickerState();host.classList.add('picking');overlay.hidden=false;show('Select a point in the preview.');};
     function point(e:MouseEvent){
       if(!picking||!(e.target instanceof HTMLCanvasElement))return null;
       const cfg=options.getScene();

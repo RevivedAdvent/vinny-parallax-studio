@@ -16,9 +16,9 @@
 #animation-effects-list .parallax-item.selected{border-color:var(--gold);background:#293024}
 #camera-basic-moves,#camera-spatial-moves,#camera-advanced-moves{margin-top:10px}
 .camera-catalogue{display:grid;gap:8px}
-.camera-card{text-align:left;border:1px solid #414a3c;border-left:3px solid #8a9a7a;border-radius:5px;padding:10px;background:#161d17}
+.camera-card{text-align:left;border:1px solid var(--stroke);border-radius:5px;padding:10px;background:var(--surface-raised)}
 .camera-card b{display:block;font-size:13.2px;margin-bottom:5px}.camera-card span{display:block;font-size:12px;color:var(--muted);line-height:1.5}
-.camera-card.selected{border-color:var(--gold);background:#293024}.camera-card[data-preset=static],.camera-card[data-preset=tilt]{border-left-color:var(--gold)}
+.camera-card.selected{border-color:var(--accent);background:var(--surface-selected)}
 #animation-inspector .field{gap:8px}#animation-inspector input{width:100px}
 .animation-note{font-size:12px;line-height:1.6;color:var(--muted);margin:10px 0}
 #timeline-panel{display:none;min-height:0;min-width:0}
@@ -38,7 +38,7 @@
 .timeline-name b,.timeline-name small{display:block}.timeline-name small{margin-top:4px;color:var(--muted)}
 .timeline-lane{position:relative;height:28px;background:#202b21;border-radius:3px}
 .timeline-bar{position:absolute;top:6px;height:16px;min-width:3px;padding:0;background:#c4a577;border:1px solid #e2c69b;border-radius:3px}.timeline-bar:hover{background:#e1caa4}.timeline-bar.legacy{background:#697565;border-color:#899683}
-.timeline-playhead{position:absolute;top:0;bottom:0;width:1px;background:#fff3d8;z-index:2;pointer-events:none}
+.timeline-playhead{position:absolute;left:var(--timeline-progress, 0%);top:0;bottom:0;width:1px;background:#fff3d8;z-index:2;pointer-events:none}
 .timeline-edit{display:flex;align-items:end;gap:5px;flex-wrap:wrap}.timeline-edit label{font-size:10.8px;color:var(--muted);display:flex;flex-direction:column;gap:3px}.timeline-edit input{width:55px;background:#111712;border:1px solid #3e493b;border-radius:3px;padding:4px;color:inherit;font-size:12px}.timeline-edit button{border:1px solid #3e493b;border-radius:3px;padding:5px;font-size:10.8px;white-space:nowrap}.timeline-error{flex-basis:100%;color:#ff9d8a;font-size:12px}.timeline-error:empty{display:none}
 .timeline-empty,.timeline-note,.timeline-legacy-note{font-size:12px;color:var(--muted)}
 button:disabled{opacity:.4;cursor:default}

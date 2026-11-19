@@ -131,9 +131,7 @@ export function createLayersPanel(options: {
     list.innerHTML = '';
     const units = stackUnits(cfg);
     if (!units.length) {
-      list.innerHTML = `<div class="layer-empty-state">${icons.image}<b>No layers yet</b><span>Import artwork to begin arranging your scene.</span><button id="empty-import" type="button" class="primary-action">Import artwork</button></div>`;
-      const importButton = list.querySelector<HTMLButtonElement>('#empty-import');
-      if (importButton) importButton.onclick = () => document.getElementById('import')?.click();
+      list.innerHTML = '<div class="layer-empty-state"><b>No layers yet</b></div>';
       return;
     }
     for (const unit of units) {
@@ -280,8 +278,10 @@ export function createLayersPanel(options: {
     const kind = row.dataset.drag?.split(':')[0] ?? '';
     const id = row.dataset.drag?.split(':')[1] ?? '';
 
-    if (target.closest('.layer-menu')) { showMenu(row, layerMenuItems(cfg.layers.find(layer => layer.id === id)!, [id])); return; }
-    if (target.closest('.folder-menu')) { const folder = foldersOf(cfg).find(candidate => candidate.id === id); if (folder) showMenu(row, folderMenuItems(folder)); return; }
+    const layerMenu = target.closest<HTMLElement>('.layer-menu');
+    if (layerMenu) { showMenu(row, layerMenuItems(cfg.layers.find(layer => layer.id === id)!, [id]), { label: 'Layer actions', trigger: layerMenu }); return; }
+    const folderMenu = target.closest<HTMLElement>('.folder-menu');
+    if (folderMenu) { const folder = foldersOf(cfg).find(candidate => candidate.id === id); if (folder) showMenu(row, folderMenuItems(folder), { label: 'Folder actions', trigger: folderMenu }); return; }
     if (target.closest('.delete-layer')) {
       const layer = cfg.layers.find(candidate => candidate.id === id);
       if (layer) void options.commands.remove([id]);

@@ -3,6 +3,9 @@ const svg = (paths: string, size = 16) =>
   `<svg viewBox="0 0 16 16" width="${size}" height="${size}" aria-hidden="true" focusable="false" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round">${paths}</svg>`;
 
 export const icons = {
+  add: svg('<path d="M8 3v10M3 8h10"/>', 14),
+  play: svg('<path d="m5 2.7 8 5.3-8 5.3Z" fill="currentColor"/>'),
+  pause: svg('<path d="M5.5 3.2v9.6m5-9.6v9.6" stroke-width="2.4"/>'),
   grip: svg('<path d="M6 4h.01M10 4h.01M6 8h.01M10 8h.01M6 12h.01M10 12h.01" stroke-width="2"/>', 14),
   eye: svg('<path d="M1.5 8S3.8 3.8 8 3.8 14.5 8 14.5 8 12.2 12.2 8 12.2 1.5 8 1.5 8Z"/><circle cx="8" cy="8" r="1.9"/>'),
   eyeOff: svg('<path d="M6.3 3.9A6.9 6.9 0 0 1 8 3.8c4.2 0 6.5 4.2 6.5 4.2a12 12 0 0 1-2 2.5M4 4.9A12 12 0 0 0 1.5 8S3.8 12.2 8 12.2c.9 0 1.7-.2 2.4-.5"/><path d="M2.5 2.5 13.5 13.5"/>'),

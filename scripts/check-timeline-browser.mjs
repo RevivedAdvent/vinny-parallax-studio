@@ -81,7 +81,10 @@ try {
  await page.setViewportSize({width:700,height:900});await canvas.scrollIntoViewIfNeeded();const mobile=await canvas.boundingBox();await page.mouse.move(mobile.x+mobile.width/2,mobile.y+mobile.height/2);
  assert.match(await page.locator('#coordinate-overlay').innerText(),/X: 960, Y: 540/);
  await page.locator('[data-tab="effects"]').click();
- assert.equal(await page.evaluate(()=>{const el=document.querySelector('.timeline-scroll');return el.scrollWidth>el.clientWidth;}),true,'narrow timelines can be scrolled horizontally');
+ assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=document.documentElement.clientWidth),'narrow timelines fit the page');
+ const narrowLane=await page.locator('.timeline-lane').first().boundingBox();
+ const narrowTiming=await page.locator('.timeline-edit').first().boundingBox();
+ assert.ok(narrowTiming.y>=narrowLane.y+narrowLane.height,'narrow timelines stack timing controls below the lane');
  await page.setViewportSize({width:1500,height:1000});await mkdir('output/timeline-check',{recursive:true});await page.screenshot({path:'output/timeline-check/timeline.png'});
  await page.locator('[data-tab="story"]').click();await page.locator('#add-scene').click();await page.waitForFunction(()=>{try{return window.cameraStudio.getState().config.title==='Scene 2';}catch{return false;}});
  await page.locator('[data-tab="effects"]').click();assert.match(await page.locator('#effects-list').innerText(),/No movements yet/);

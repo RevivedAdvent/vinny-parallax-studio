@@ -249,7 +249,7 @@ try {
     assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), `no horizontal document overflow at ${width}px`);
   }
   await page.locator('#save').click();
-  await page.waitForFunction(() => document.querySelector('#toast').textContent === 'Project saved locally');
+  await page.waitForFunction(() => document.querySelector('#save-status').textContent === 'Saved locally');
   await page.locator('[data-tab="arrange"]').click();
   await verifyPreviewLayout(page, 'arrange');
   assert.deepEqual(errors, []);

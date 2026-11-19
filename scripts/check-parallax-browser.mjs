@@ -133,8 +133,8 @@ try {
   await ui.locator('[data-tab="parallax"]').click();
   await ui.evaluate(() => { const applied = document.getElementById('applied-parallax'); if (applied) applied.open = true; });
 
-  // Preview protection: the canvas viewport keeps its pre-redesign geometry.
-  const geometryBaseline = { '1400x900': { w: 812, h: 742 }, '1920x1080': { w: 1332, h: 922 }, '1100x800': { w: 592, h: 642 } };
+  // Keep the desktop canvas size and give the single-panel tablet layout more width.
+  const geometryBaseline = { '1400x900': { w: 812, h: 742 }, '1920x1080': { w: 1332, h: 922 }, '1100x800': { w: 700, h: 580 } };
   for (const [size, expected] of Object.entries(geometryBaseline)) {
     const [viewportWidth, viewportHeight] = size.split('x').map(Number);
     await ui.setViewportSize({ width: viewportWidth, height: viewportHeight });
