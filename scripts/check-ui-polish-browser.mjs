@@ -16,6 +16,16 @@ async function open(context) {
 }
 
 async function assertFits(page, workspace) {
+  // A compact panel switch can resize the preview. Wait for the canvas sizing
+  // applied by ResizeObserver before comparing the painted layout.
+  await page.waitForFunction(() => {
+    const canvas = document.querySelector('#canvas-host canvas');
+    if (!canvas) return false;
+    const { width, height } = canvas.getBoundingClientRect();
+    return height > 0 && Math.abs(width / height - canvas.width / canvas.height) < 0.01;
+  }, undefined, { timeout: 5_000 }).catch(error => {
+    throw new Error(`${workspace} preview did not settle at its composition aspect ratio`, { cause: error });
+  });
   const sizes = await page.evaluate(() => {
     const bounds = element => element.getBoundingClientRect();
     const viewer = bounds(document.querySelector('#viewer'));

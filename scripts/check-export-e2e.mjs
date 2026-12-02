@@ -96,6 +96,7 @@ try {
     console.log(`Starting UI ${scope} export…`);
     await page.locator(`input[name="export-scope"][value="${scope}"]`).check();
     const pending = page.waitForEvent('download', { timeout: 900000 });
+    void pending.catch(() => {}); // Preserve the first failure if the browser closes before the download.
     await page.locator('#export').click();
     assert.equal(await page.locator('#export').isDisabled(), true);
     await page.waitForFunction(() => !document.querySelector('#export-download').hidden

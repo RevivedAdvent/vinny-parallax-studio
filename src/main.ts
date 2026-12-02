@@ -474,7 +474,6 @@ type ExportStatus = {
   status?:string;
   ready?:boolean;
   state?:string;
-  progress?:number;
 };
 
 async function exportRequest(url:string,init:RequestInit={}):Promise<ExportStatus> {
@@ -561,7 +560,6 @@ async function runVideoExport() {
         stoppedByService=true;
         throw new Error(state.status??'The export service could not finish the video.');
       }
-      if (typeof state.progress==='number') progress.value=state.progress;
       setExportStatus(state.status??'Rendering…');
     } while (!state.ready);
     stoppedByService=true;
