@@ -1,0 +1,50 @@
+#scene-opening {
+  display: none;
+  position: absolute;
+  inset: .75rem auto auto 50%;
+  z-index: 3;
+  translate: -50% 0;
+  margin: 0;
+  padding: .45rem .75rem;
+  border: 1px solid var(--line);
+  border-radius: .375rem;
+  background: var(--surface-raised);
+  color: var(--text);
+  font-size: var(--text-support);
+  white-space: nowrap;
+  pointer-events: none;
+}
+
+[data-opening] #scene-opening { display: block; }
+
+#project-recovery {
+  margin: 0 0 .75rem;
+  padding: .625rem;
+  border: 1px solid var(--line);
+  border-radius: .375rem;
+  background: var(--surface-raised);
+  color: var(--text-muted);
+  font-size: var(--text-support);
+}
+
+#cancel-export {
+  display: block;
+  min-block-size: 2rem;
+  margin-block: .5rem;
+  padding: .375rem .75rem;
+  border: 1px solid var(--stroke);
+  border-radius: 5px;
+  font-size: var(--text-label);
+}
+#cancel-export:hover:not(:disabled) { background: var(--surface-hover); }
+#cancel-export:disabled { opacity: .6; cursor: default; }
+#export-progress {
+  display: block;
+  inline-size: 100%;
+  block-size: .5rem;
+  accent-color: var(--accent);
+}
+
+@media (pointer: coarse) {
+  #cancel-export { min-block-size: 2.75rem; }
+}

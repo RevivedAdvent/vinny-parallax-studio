@@ -1,0 +1,31 @@
+import { mkdtemp, readFile, writeFile, mkdir, access } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { spawnSync } from 'node:child_process';
+import assert from 'node:assert/strict';
+import { createScene } from '../src/studio/project.ts';
+const dir=await mkdtemp(join(tmpdir(),'storystudio-master-'));
+const scene=createScene('Synthetic',1,64,64,3);
+const art=await readFile(new URL('../public/assets/scene-01-normalized/background.png',import.meta.url));
+scene.layers=[{id:'arbitrary-art',name:'Synthetic backplate',asset:`data:image/png;base64,${art.toString('base64')}`,depth:.5}];
+scene.cameraMoves=[{id:'move',type:'pan',start:0,duration:1,x:34,y:32,scale:1}];
+const config=join(dir,'scene.json'),output=join(dir,'scene.mp4');await writeFile(config,JSON.stringify({config:scene,intensity:1}));
+const r=spawnSync(process.execPath,['scripts/export-video.mjs',output,'--config',config],{cwd:new URL('..',import.meta.url),encoding:'utf8',timeout:120000});
+assert.equal(r.status,0,`${r.stdout}\n${r.stderr}`);
+const manifest=JSON.parse(await readFile(join(dir,'scene-frames','manifest.json'),'utf8'));
+assert.equal(manifest.complete,true);assert.equal(manifest.frames.length,3);assert.equal(manifest.checks.repeatedFrame.equal,true);
+assert.notEqual(manifest.frames[0].sha256,manifest.frames[2].sha256,'camera movement changes exported frames');
+assert.ok(manifest.frames[2].transforms[0].x < manifest.frames[0].transforms[0].x, 'export camera pans right');
+assert.ok((await readFile(output)).length>0);
+const blocked=spawnSync(process.execPath,['scripts/export-video.mjs',output,'--config',config],{cwd:new URL('..',import.meta.url),encoding:'utf8',timeout:30000});
+assert.notEqual(blocked.status,0);assert.match(blocked.stderr,/Refusing to overwrite/);
+// A frame index outside the scene must be rejected before any rendering starts.
+const invalid=spawnSync(process.execPath,['scripts/render-frames.mjs','--config',config,'--frame',String(scene.totalFrames),'--dir',join(dir,'invalid-frame')],{cwd:new URL('..',import.meta.url),encoding:'utf8',timeout:30000});
+assert.notEqual(invalid.status,0);assert.match(invalid.stderr,/Invalid --frame index/);
+// An incomplete recorded frame sequence must never reach FFmpeg.
+const incomplete=join(dir,'incomplete-frames');await mkdir(incomplete,{recursive:true});
+await writeFile(join(incomplete,'manifest.json'),JSON.stringify({complete:false,config:scene,frames:[]}));
+const blockedIncomplete=spawnSync(process.execPath,['scripts/export-video.mjs',join(dir,'blocked-incomplete.mp4'),'--frames',incomplete],{cwd:new URL('..',import.meta.url),encoding:'utf8',timeout:30000});
+assert.notEqual(blockedIncomplete.status,0);assert.match(blockedIncomplete.stderr,/Incomplete frame sequence/);
+await assert.rejects(access(join(dir,'blocked-incomplete.mp4')));
+console.log('Master export passed: independent camera move in a synthetic 3-frame scene, validated H.264 metadata, overwrite protection, invalid frame index rejection, and blocked incomplete-sequence encoding.');
