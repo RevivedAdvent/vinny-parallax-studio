@@ -1,7 +1,6 @@
-import { launch } from '/home/sriharsham/Downloads/vinny-parallax-studio/scripts/runtime.mjs';
+import { launch, projectRoot } from './runtime.mjs';
 import { resolve } from 'node:path';
 import assert from 'node:assert/strict';
-const root='/home/sriharsham/Downloads/vinny-parallax-studio';
 const runtime=await launch(),errors=[];
 try {
  const page=await runtime.browser.newPage({viewport:{width:1500,height:1000}});
@@ -9,7 +8,7 @@ try {
  page.on('dialog',d=>d.accept());
  await page.goto(runtime.url);await page.waitForFunction(()=>window.cameraStudio?.ready);
  await page.locator('[data-tab="arrange"]').click();
- await page.locator('#asset-files').setInputFiles([resolve(root,'test-images/01-background.png'),resolve(root,'test-images/02-layer 1.png')]);
+ await page.locator('#asset-files').setInputFiles([resolve(projectRoot,'test-images/01-background.png'),resolve(projectRoot,'test-images/02-layer 1.png')]);
  await page.waitForFunction(()=>window.cameraStudio.getState().config.layers.length===2);
  await page.locator('[data-tab="animate"]').click();
  const spatial=page.locator('#camera-spatial-moves summary');

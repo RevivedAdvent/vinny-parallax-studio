@@ -59,6 +59,12 @@ Open the **Atmosphere** tab and expand **ATMOSPHERE AND DEPTH** or **NATURE AND 
 - **Fireflies and insects** adds sparse additive glow points with independent pulses and a halo pass.
 - **Waterfall mist / ripples** emits rising mist puffs from a region plus expanding elliptical ripple rings along its lower edge.
 
+### Place effects with the Region Selector
+
+Open **Region Selector** in the Atmosphere sidebar. Draw a rectangle in the preview, then drag its handles to resize or rotate it. The inspector also accepts exact values. Select **Finish Region Selection**, open a compatible effect, and choose **Use Selected Region** to copy the rectangle into its draft. Add or update the effect to save the placement.
+
+Dust, leaves, fireflies, rain, snow, and waterfall effects support reusable regions. Set **Rendering position** to draw the effect over the composition, at the back, or behind a specific artwork layer. The artwork stack keeps its existing order. The selector remembers the most recent selection for each scene while the workspace is open. Applied effects keep their own regions when the saved project reopens or exports.
+
 Atmosphere clips appear in the main **Timeline** under grouped **Atmosphere**, **Particles**, **Weather** and **Lighting** lanes. Looping clips are striped and labelled; the clip itself remains finite. Bars seek to the clip start, Edit opens the same inspector, Delete removes the effect, and the timing form retimes without changing any other parameter. Expanding or shortening a scene, or changing its frame rate, is rejected when an atmosphere endpoint would fall outside the new scene.
 
 Evaluation is random-access and deterministic: every position, opacity and variation derives from the absolute timestamp, the effect seed and fixed-index hashes. There is no `Math.random()`, mutable PRNG state or accumulated frame delta. Particle counts, ray counts, ripple counts and blur are bounded, textures are cached per preview renderer, and sprites, filters and containers are disposed when artboards reload or the scene closes. Malformed effects and references to deleted layers are dropped on load; scene-targeted effects survive with no layers. Atmosphere settings are saved, imported and exported with the project.

@@ -8,6 +8,7 @@ export function bindStudioShell(root: HTMLElement, loading: () => boolean) {
   const controls = root.querySelector<HTMLButtonElement>('#show-controls')!;
   const inspector = root.querySelector<HTMLButtonElement>('#show-inspector')!;
   const sidebar = root.querySelector<HTMLElement>('#side-nav')!;
+  const context = root.querySelector<HTMLElement>('#context-inspector')!;
   const narrow = window.matchMedia('(max-width: 1100px)');
 
   function closeProject(restoreFocus = false) {
@@ -20,9 +21,22 @@ export function bindStudioShell(root: HTMLElement, loading: () => boolean) {
     if (!event.composedPath().includes(project)) closeProject();
   });
   document.addEventListener('keydown', event => {
-    if (event.key !== 'Escape' || !project.open) return;
+    if (event.defaultPrevented || event.key !== 'Escape') return;
+    const active = document.activeElement;
+    if (project.open) {
+      event.preventDefault();
+      closeProject(project.contains(active));
+      return;
+    }
+    if (!narrow.matches || root.dataset.workspace === 'export') return;
+    const expanded = root.dataset.compactPanel;
+    const isControls = expanded === 'controls';
+    const toggle = isControls ? controls : inspector;
+    const panel = isControls ? sidebar : context;
+    if (expanded === 'none' || !(panel.contains(active) || toggle === active)) return;
     event.preventDefault();
-    closeProject(project.contains(document.activeElement));
+    setPanel('none');
+    toggle.focus();
   });
   project.addEventListener('click', event => {
     if ((event.target as Element).closest('.menu-pop button')) closeProject(true);
@@ -59,8 +73,18 @@ export function bindStudioShell(root: HTMLElement, loading: () => boolean) {
     inspector.setAttribute('aria-expanded', String(panel === 'inspector'));
   }
 
-  controls.onclick = () => setPanel(root.dataset.compactPanel === 'controls' ? 'none' : 'controls');
-  inspector.onclick = () => setPanel(root.dataset.compactPanel === 'inspector' ? 'none' : 'inspector');
+  controls.onclick = () => togglePanel('controls', sidebar, controls);
+  inspector.onclick = () => togglePanel('inspector', context, inspector);
+
+  function togglePanel(panel: 'controls' | 'inspector', content: HTMLElement, toggle: HTMLButtonElement) {
+    if (root.dataset.compactPanel === panel) {
+      setPanel('none');
+      toggle.focus();
+    } else {
+      setPanel(panel);
+      content.focus();
+    }
+  }
 
   root.addEventListener('click', event => {
     if (loading()) return;
@@ -68,13 +92,19 @@ export function bindStudioShell(root: HTMLElement, loading: () => boolean) {
       '[data-preset], [data-parallax], [data-atmosphere], [data-move-edit], [data-depth-edit], [data-planes-edit], [data-effect-edit], [data-atmos-edit]',
     );
     if (!item || !event.composedPath().includes(sidebar)) return;
-    if (narrow.matches) {
-      setPanel('inspector');
-      root.querySelector<HTMLElement>('#context-inspector')?.focus();
-    } else if (!item.isConnected && event.detail === 0) {
-      const attribute = item.getAttributeNames().find(name => name.startsWith('data-'))!;
-      const value = CSS.escape(item.getAttribute(attribute)!);
-      root.querySelector<HTMLButtonElement>(`#side-nav [${attribute}="${value}"]`)?.focus({ preventScroll: true });
+    if (narrow.matches) setPanel('inspector');
+    if (narrow.matches || event.detail === 0) context.focus();
+  });
+
+  narrow.addEventListener('change', () => {
+    const active = document.activeElement;
+    const tab = tabs.find(button => button.getAttribute('aria-current') === 'page');
+    if (narrow.matches && root.dataset.workspace !== 'export') {
+      const expanded = root.dataset.compactPanel;
+      if (sidebar.contains(active) && expanded !== 'controls') setPanel('controls');
+      if (context.contains(active) && expanded !== 'inspector') setPanel('inspector');
+    } else if (active === controls || active === inspector) {
+      tab?.focus({ preventScroll: true });
     }
   });
 

@@ -31,8 +31,10 @@ Reuse the same controls at every width. Panel toggles preserve the scene, select
 ## Interaction patterns
 
 - Workspace buttons show the current workspace and move focus with Left, Right, Home, and End. Activate a focused workspace with Enter or Space.
+- Keyboard selection of a camera move or effect focuses its inspector. Compact panels also move focus to the visible controls. Escape closes the focused compact panel and returns focus to its toggle.
 - The transport uses timecode throughout. Precise effect timings use seconds and the seek control announces position and duration. The visible and announced Play/Pause states follow the same playback state.
 - Project and row menus dismiss on outside interaction or Escape. Escape returns focus to the initiating control when one is available. Keep editing actions available through a visible row menu on touch.
+- Layer filtering includes matches inside collapsed folders and restores the saved folder state when cleared. A canvas drag retains its last visible position if the pointer is interrupted.
 - The blank preview offers artwork import and the built-in example. The save status distinguishes an unsaved project, pending changes, and a completed browser save. Download project copy saves a separate portable JSON file. The Export workspace handles MP4 delivery.
 - Inline issues explain which field or job needs attention. Time conflicts identify the effect and can lead to the affected Timeline clip. Export holds submitted settings steady during the job and shows what was submitted. Brief notices sit clear of the transport.
 

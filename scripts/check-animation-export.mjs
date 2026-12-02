@@ -1,21 +1,17 @@
-import { readFile, writeFile, mkdir } from 'node:fs/promises';
+import { writeFile, mkdir } from 'node:fs/promises';
 import { resolve } from 'node:path';
 import { spawnSync } from 'node:child_process';
 import assert from 'node:assert/strict';
 import { exportStoryVideo } from './export-story-video.mjs';
 import { launchCamera } from './camera-runtime.mjs';
-import { effectTrack } from '../src/camera/animation.ts';
+import { animatedProject } from './fixtures/animated-project.mjs';
+import { projectRoot } from './runtime.mjs';
 
-const dir=resolve('output/phase3');await mkdir(dir,{recursive:true});
-const project=JSON.parse(await readFile(resolve(dir,'animated-project.json'),'utf8'));
-const original=JSON.stringify(project),first=project.scenes[0];
-assert.equal(first.fps,24);assert.equal(first.animationTracks.length,7);
-const second=structuredClone(first);second.id='independent-second';second.title='Independent second scene';second.totalFrames=48;
-second.layers[0].x=-300;second.layers[0].scale*=.75;second.tracks=[];second.animationTracks=[
- effectTrack({id:'second-pan',target:'camera',property:'x',start:0,duration:2,from:0,to:-180,easing:'linear',intensity:1},second),
- effectTrack({id:'second-fade',target:`layer:${second.layers[3].id}`,property:'opacity',start:0,duration:1,from:.2,to:1,easing:'linear',intensity:1},second),
-];
-project.scenes.push(second);await writeFile(resolve(dir,'two-scene-project.json'),JSON.stringify(project,null,2));
+const dir = resolve(projectRoot, 'output/phase3');
+await mkdir(dir, { recursive: true });
+const project = await animatedProject();
+const original = structuredClone(project);
+const [first, second] = project.scenes;
 const firstRuntime=await launchCamera({config:first,intensity:1});
 try {
  for(const time of [0,1,1.5,2,3,4]) {
@@ -23,6 +19,10 @@ try {
  await writeFile(resolve(dir,`preview-${time}.png`),Buffer.from(png.split(',')[1],'base64'));
  }
 }finally{await firstRuntime.close();}
+// Reference frame without the atmosphere effect, to prove the effect reaches the video.
+const flatScene=structuredClone(first);delete flatScene.atmosphere;
+const flatRuntime=await launchCamera({config:flatScene,intensity:1});
+try{const png=await flatRuntime.page.evaluate(()=>{window.cameraStudio.renderTime(1.5);return window.cameraStudio.capture().png;});await writeFile(resolve(dir,'no-atmosphere-1.5.png'),Buffer.from(png.split(',')[1],'base64'));}finally{await flatRuntime.close();}
 const runtime=await launchCamera({config:second,intensity:1});
 try {
  for(const time of [0,1,119/60]) {
@@ -37,7 +37,7 @@ for(const mode of ['current','all']) {
  const output=resolve(dir,`animated-${mode}.mp4`);
  results[mode]=await exportStoryVideo({project,sceneId:mode==='current'?first.id:undefined,output,onPhase:(...phase)=>console.log(mode,...phase)});
  const expected=mode==='current'?300:420;assert.equal(results[mode].frames,expected);assert.equal(results[mode].duration,expected/60);
- assert.equal(project.scenes[0].fps,24);assert.equal(JSON.stringify(project.scenes[0]),JSON.stringify(JSON.parse(original).scenes[0]),'export does not modify project');
+ assert.deepEqual(project, original, 'export preserves the input project');
  const probe=spawnSync('ffprobe',['-v','error','-count_frames','-show_entries','stream=codec_name,width,height,pix_fmt,avg_frame_rate,nb_read_frames:format=duration','-of','json',output],{encoding:'utf8'});
  assert.equal(probe.status,0,probe.stderr);const metadata=JSON.parse(probe.stdout),stream=metadata.streams[0];
  assert.equal(stream.codec_name,'h264');assert.equal(stream.width,1920);assert.equal(stream.height,1080);assert.equal(stream.pix_fmt,'yuv420p');assert.equal(stream.avg_frame_rate,'60/1');assert.equal(Number(stream.nb_read_frames),expected);
@@ -64,5 +64,15 @@ for(const [frame,reference] of [[299,'preview-4.png'],[300,'second-preview-0.png
  const mae=difference(rgb(all,frame),rgb(resolve(dir,reference)));assert.ok(mae<3,`hard cut/independent scene frame ${frame}: ${mae}`);comparisons.push({frame,reference,meanAbsoluteError:mae});
 }
 assert.ok(difference(rgb(all,299),rgb(all,300))>10,'visible hard cut exactly at frame 300');
+// The exported frame must match the effect-bearing preview, not the effect-free preview.
+const WIDTH=1920,BOX=[560,170,1440,930];
+function differenceInBox(a,b,[x0,y0,x1,y1]){let sum=0,count=0;for(let y=y0;y<y1;y++)for(let x=x0;x<x1;x++){const i=(y*WIDTH+x)*3;sum+=Math.abs(a[i]-b[i])+Math.abs(a[i+1]-b[i+1])+Math.abs(a[i+2]-b[i+2]);count+=3;}return sum/count;}
+const videoFrame=rgb(resolve(dir,'animated-current.mp4'),90);
+const withEffect=rgb(resolve(dir,'preview-1.5.png')),withoutEffect=rgb(resolve(dir,'no-atmosphere-1.5.png'));
+const inBox=differenceInBox(withEffect,withoutEffect,BOX);
+assert.ok(inBox>0.8,`the region effect changes preview pixels (${inBox})`);
+const matchEffect=differenceInBox(videoFrame,withEffect,BOX),matchFlat=differenceInBox(videoFrame,withoutEffect,BOX);
+assert.ok(matchEffect<matchFlat*.85,`the exported frame matches the effect preview (${matchEffect}) rather than the effect-free preview (${matchFlat})`);
+comparisons.push({check:'atmosphere-region-in-export',inBox,matchEffect,matchFlat});
 await writeFile(resolve(dir,'export-results.json'),JSON.stringify({pass:true,results,comparisons},null,2));
 console.log('Animated exports passed: real artwork, 24 FPS source sampled at 60 FPS, changing camera and layer pixels, preview match, opacity, exact hard cut, independent scene state, H.264 metadata.');

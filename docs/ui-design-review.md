@@ -2,6 +2,8 @@
 
 19 November 2026 · Impeccable 4.10.0 · Operate mode
 
+This review records the editor before the baseline release changes. For current setup and verification, see the [baseline guide](baseline-release.md).
+
 StoryStudio has a clear visual identity. The dark editing surface, restrained amber accents, and large preview put the illustration first. The desktop workspace structure works well, and the Camera Movements, Parallax, and Atmosphere editors already share useful patterns. The biggest consistency problems are in the interaction details. On a phone-width viewport, project controls and workspaces can become unreachable. Across screen sizes, controls change names, emphasis, or behavior as the user moves between related tasks.
 
 **Recommended order.** Make navigation and editing reachable at narrow widths, repair playback and focus feedback, then standardize the controls and status messages. Keep the desktop composition and current project format as the starting point.

@@ -22,12 +22,32 @@ function tintMatrix(brightness:number,tint:number,amount:number,desaturate:numbe
 }
 
 export interface Coverage { uncoveredPixels: number; fullyTransparentPixels: number; minAlpha: number; bounds: { x:number;y:number;width:number;height:number } | null }
-export async function createCameraScene(host: HTMLElement, input: CameraSceneConfig) {
+export async function loadArtwork(layer: CameraSceneConfig['layers'][number]) {
+  let timeout=0;
+  try {
+    const limit=new Promise<never>((_,reject)=>{
+      timeout=window.setTimeout(()=>reject(new Error('Artwork load timed out.')),30_000);
+    });
+    return await Promise.race([Assets.load<Texture>(layer.asset),limit]);
+  } catch (error) {
+    throw new Error(`Could not load artwork “${layer.name}”. Check that the image is available and try again.`, { cause: error });
+  } finally {
+    window.clearTimeout(timeout);
+  }
+}
+
+export async function createCameraScene(host: HTMLElement, input: CameraSceneConfig, { deferMount = false } = {}) {
   let core = compileCamera(input), config = core.config();
+  const readback=document.createElement('canvas');readback.width=config.width;readback.height=config.height;
+  const context=readback.getContext('2d',{willReadFrequently:true});if(!context)throw new Error('PNG export requires a 2D canvas context');
   const app = new Application();
   await app.init({ width:config.width,height:config.height,resolution:1,antialias:true,autoStart:false,preference:'webgl',preserveDrawingBuffer:true,background:'#000000',backgroundAlpha:1 });
-  app.canvas.setAttribute('aria-label','Illustrated story scene preview'); app.canvas.setAttribute('role','img'); host.appendChild(app.canvas);
-  const resizeObserver = new ResizeObserver(() => { const bounds=host.getBoundingClientRect(); if(!bounds.width||!bounds.height)return;const scale=Math.min(bounds.width/config.width,bounds.height/config.height);app.canvas.style.width=`${config.width*scale}px`;app.canvas.style.height=`${config.height*scale}px`; });resizeObserver.observe(host);
+  app.canvas.setAttribute('aria-label','Illustrated story scene preview'); app.canvas.setAttribute('role','img');
+  const resizeObserver = new ResizeObserver(() => { const bounds=host.getBoundingClientRect(); if(!bounds.width||!bounds.height)return;const scale=Math.min(bounds.width/config.width,bounds.height/config.height);app.canvas.style.width=`${config.width*scale}px`;app.canvas.style.height=`${config.height*scale}px`; });
+  function mount() {
+    host.appendChild(app.canvas);
+    resizeObserver.observe(host);
+  }
   const world = new Container(); app.stage.addChild(world);
   const atmosphereOverlay = new Container(); atmosphereOverlay.label = 'atmosphere-overlay'; app.stage.addChild(atmosphereOverlay);
   let groups: Container[] = [];
@@ -44,6 +64,10 @@ export async function createCameraScene(host: HTMLElement, input: CameraSceneCon
       const index = config.layers.findIndex(layer => layer.id === id);
       return index >= 0 ? sprites[index]?.texture : undefined;
     },
+    // Region effects resolve their rendering position against the real artwork
+    // containers, so artwork order and Depth Plane assignments are never touched.
+    layerGroups: () => groups.map((container, index) => ({ id: config.layers[index]?.id ?? '', container }))
+      .filter(group => Boolean(group.id)),
   });
   function disposeAtmosphereFilters() {
     atmosphereFilters.forEach(filter => filter?.destroy()); atmosphereFilters = [];
@@ -59,7 +83,7 @@ export async function createCameraScene(host: HTMLElement, input: CameraSceneCon
     const nextSprites: Sprite[] = [], nextMeshes: PerspectiveMesh[] = [], nextGroups: Container[] = [];
     try {
       for (const layer of layers) {
-        const texture = await Assets.load<Texture>(layer.asset);
+        const texture = await loadArtwork(layer);
         const group = new Container();
         const sprite = new Sprite(texture); sprite.anchor.set(.5); sprite.alpha = layer.opacity ?? 1; sprite.visible = layer.visible ?? true;
         const mesh = new PerspectiveMesh({texture, verticesX: 20, verticesY: 20, x0:0, y0:0, x1:texture.width, y1:0, x2:texture.width, y2:texture.height, x3:0, y3:texture.height});
@@ -77,10 +101,7 @@ export async function createCameraScene(host: HTMLElement, input: CameraSceneCon
     disposeAtmosphereFilters();
     disposeExtras(); disposeMasks();
   }
-  await loadLayers(config.layers);
   let frame=0,intensity=1,state=core.evaluate(0),transforms=projectLayers(config,state);
-  const readback=document.createElement('canvas');readback.width=config.width;readback.height=config.height;
-  const context=readback.getContext('2d',{willReadFrequently:true});if(!context)throw new Error('PNG export requires a 2D canvas context');
   function renderFrame(index:number){core.evaluate(index,intensity);renderTime(index/config.fps);}
   function silhouette(index: number): Texture {
     const cached = silhouetteTextures[index];
@@ -251,8 +272,28 @@ export async function createCameraScene(host: HTMLElement, input: CameraSceneCon
     if(changed)await loadLayers(next.layers);
     core=candidate;config=next;renderTime(Math.min(frame/next.fps,next.totalFrames/next.fps));
   }
-  renderFrame(0);
-  return {app,renderFrame,renderTime,capture,setConfig,
+  function destroy() {
+    resizeObserver.disconnect();
+    disposeMasks();
+    disposeExtras();
+    disposeAtmosphereFilters();
+    atmosphereView.destroy();
+    sceneBrightnessFilter?.destroy();
+    // A replacement preview may already be using Pixi's shared batches and textures.
+    app.destroy({removeView:true},{children:true});
+    focusFilters.forEach(filter=>filter?.destroy());
+    whipFilter?.destroy();
+  }
+
+  try {
+    await loadLayers(config.layers);
+    renderFrame(0);
+    if (!deferMount) mount();
+  } catch (error) {
+    destroy();
+    throw error;
+  }
+  return {app,mount,renderFrame,renderTime,capture,setConfig,
     setIntensity(value:number){intensity=clamp(finite(value,'intensity'),0,1);renderTime(frame/config.fps);},
     setVisible(id:string,visible:boolean){const index=config.layers.findIndex(l=>l.id===id);if(index<0)throw new Error(`Unknown layer ${id}`);config.layers[index].visible=visible;sprites[index].visible=visible;renderTime(frame/config.fps);},
     getCameraView:()=>({x:0,y:0,scale:1,virtualCamera:state.virtualCamera}),
@@ -273,6 +314,6 @@ export async function createCameraScene(host: HTMLElement, input: CameraSceneCon
       particles:Object.fromEntries(config.layers.map(l=>[l.id,state.layerParticles?.[l.id]?.length??0])),
       atmosphere:state.atmosphere?structuredClone(state.atmosphere):null,
       config:structuredClone(config)}),
-    destroy(){resizeObserver.disconnect();disposeMasks();disposeExtras();disposeAtmosphereFilters();atmosphereView.destroy();sceneBrightnessFilter?.destroy();app.destroy(true,{children:true});focusFilters.forEach(filter=>filter?.destroy());whipFilter?.destroy();}};
+    destroy};
 }
 export type CameraScene=Awaited<ReturnType<typeof createCameraScene>>;

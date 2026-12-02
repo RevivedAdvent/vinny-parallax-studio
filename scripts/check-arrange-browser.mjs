@@ -65,6 +65,14 @@ try {
   await page.locator('#layer-list .folder-toggle').click();
   await page.waitForSelector('#layer-list .folder-group.collapsed');
   assert.equal(await page.locator('#layer-list .folder-children').count(), 0, 'collapsing hides folder children');
+  assert.equal(await page.locator('#layer-list .folder-toggle:focus').count(), 1, 'folder toggle keeps focus after the list rebuilds');
+  await page.locator('#layer-search').fill('  02-LAYER  ');
+  assert.deepEqual(await page.locator('#layer-list .folder-children .layer-name').allInnerTexts(), ['02-layer 1'], 'filter finds artwork inside a collapsed folder');
+  await page.locator('#layer-search').fill('missing artwork name');
+  assert.match(await page.locator('.layer-filter-status').textContent(), /No matching layers/);
+  await page.locator('#layer-search').press('Escape');
+  assert.equal(await page.locator('#layer-search').inputValue(), '');
+  assert.equal(await page.locator('#layer-list .folder-group.collapsed').count(), 1, 'clearing the filter restores the folder state');
   await page.locator('#layer-list .folder-toggle').click();
   await page.waitForSelector('#layer-list .folder-children');
 
@@ -258,6 +266,7 @@ try {
   // ---- locking prevents direct manipulation ----
   await page.locator('.layer-row.selected .lock-toggle').click();
   await page.waitForSelector('.layer-row.locked');
+  await page.waitForSelector('.sel-handle', { state: 'detached' });
   assert.equal(await page.locator('.sel-handle').count(), 0, 'locked layers hide their resize handles');
   assert.equal(await page.locator('.number-step:disabled').count(), 10, 'locked layers disable all transform steppers');
   const lockedBefore = (await state()).layers.find(layer => layer.id === selectedId);
@@ -341,13 +350,11 @@ try {
   await page.waitForFunction(count => document.querySelectorAll('#layer-list .layer-row').length === count, beforeDuplicate + 5);
   assert.equal(await page.locator('#layer-search').isVisible(), true, 'the filter appears once the stack is long');
   await page.locator('#layer-search').fill('background');
-  await page.waitForFunction(() => document.querySelectorAll('#layer-list .layer-row.filtered').length > 0);
-  const visibleNames = await page.locator('#layer-list .layer-row:not(.folder-row):not(.filtered) .layer-name').allInnerTexts();
+  const visibleNames = await page.locator('#layer-list .layer-row:not(.folder-row) .layer-name:visible').allInnerTexts();
   assert.ok(visibleNames.length >= 1, 'the filter keeps matches');
   assert.ok(visibleNames.every(name => name.toLowerCase().includes('background')), `the filter hides other layers (${visibleNames.join(', ')})`);
-  assert.ok(await page.locator('#layer-list .layer-row.filtered').count() >= 3, 'non-matching layers are hidden');
   await page.locator('#layer-search').fill('');
-  await page.waitForFunction(() => document.querySelectorAll('#layer-list .layer-row.filtered').length === 0);
+  assert.equal(await page.locator('#layer-list .layer-row:visible').count(), beforeDuplicate + 5, 'clearing the filter restores the hierarchy');
 
   // ---- replace image keeps identity ----
   const target = page.locator('#layer-list .layer-row', { hasText: '04-layer 3' }).first();
@@ -404,6 +411,24 @@ try {
   await page.locator('[data-tool="pan"]').click();
   box = await canvasBox();
   const pannedFrom = { x: box.x + box.width / 2, y: box.y + box.height / 2 };
+  const viewer = page.locator('#viewer');
+  await viewer.evaluate(element => element.addEventListener('pointerdown', event => { element.dataset.testPointer = String(event.pointerId); }, { once: true }));
+  await page.mouse.move(pannedFrom.x, pannedFrom.y);
+  await page.mouse.down();
+  await page.mouse.move(pannedFrom.x - 20, pannedFrom.y);
+  await page.waitForFunction(x => document.querySelector('#canvas-host canvas').getBoundingClientRect().x <= x - 17, box.x);
+  await viewer.evaluate(element => {
+    const pointerId = Number(element.dataset.testPointer);
+    element.dispatchEvent(new PointerEvent('pointermove', { pointerId: pointerId + 1, clientX: 5, clientY: 5 }));
+    element.dispatchEvent(new PointerEvent('pointercancel', { pointerId: pointerId + 1 }));
+  });
+  assert.equal(await page.locator('#viewer.panning').count(), 1, 'secondary pointer cannot end the active pan');
+  assert.ok(Math.abs((await canvasBox()).x - box.x + 20) < 3, 'secondary pointer cannot move the active pan');
+  await viewer.evaluate(element => element.dispatchEvent(new PointerEvent('pointercancel', { pointerId: Number(element.dataset.testPointer) })));
+  assert.equal(await page.locator('#viewer.panning').count(), 0, 'interruption releases the pan tool');
+  await page.mouse.up();
+  await page.locator('.zoom-level').click();
+  await page.waitForFunction(() => document.querySelector('#canvas-host canvas').style.transform.includes('translate(0px, 0px)'));
   await drag(pannedFrom, { x: 50, y: 20 });
   const panned = await canvasBox();
   assert.ok(Math.abs(panned.x - box.x - 50) < 3 && Math.abs(panned.y - box.y - 20) < 3, 'the pan tool moves the canvas view');

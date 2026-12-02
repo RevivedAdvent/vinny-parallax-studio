@@ -1,0 +1,52 @@
+name: Baseline checks
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - name: Build and unit tests
+        run: |
+          npm run build
+          npm test
+      - name: Install Chromium and FFmpeg
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y ffmpeg
+          npx playwright install --with-deps chromium
+      - name: Production render and browser workflows
+        run: |
+          npm run test:production
+          npm run test:browser
+          npm run test:ui-polish
+          npm run test:project-recovery
+          npm run test:arrange-browser
+          npm run test:camera-moves-browser
+          npm run test:spatial-moves-browser
+          npm run test:parallax-browser
+          npm run test:timeline-browser
+          npm run test:atmosphere-browser
+      - name: Export controls and cancellation
+        run: npm run test:export-ui -- --cancel-only
+      - name: H.264 export and preview parity
+        run: |
+          node scripts/export-server.mjs --check
+          npm run test:export-e2e

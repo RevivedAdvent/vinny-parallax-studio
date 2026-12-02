@@ -24,12 +24,18 @@ export function createLayersPanel(options: {
   onSelectionChange: (ids: string[]) => void;
 }) {
   const list = document.getElementById('layer-list') as HTMLElement;
+  const search = document.querySelector<HTMLInputElement>('#layer-search');
+  const filterStatus = document.createElement('p');
+  filterStatus.className = 'layer-filter-status';
+  filterStatus.setAttribute('role', 'status');
+  list.after(filterStatus);
   const commitScene = options.commit;
   let selection: string[] = [];
   let anchorId = '';
   let filter = '';
   let dragUnit = '';
   const searchThreshold = 6;
+  const rowControls = ['.folder-toggle', '.layer-name', '.eye-toggle input', '.layer-menu', '.folder-menu', '.lock-toggle', '.delete-layer'];
 
   const primary = () => selection[0] ?? '';
 
@@ -57,10 +63,10 @@ export function createLayersPanel(options: {
 
   // ---- rendering --------------------------------------------------------------
 
-  function layerRow(layer: Layer, inFolder: boolean, selectedIds: Set<string>, filtered: boolean) {
+  function layerRow(layer: Layer, inFolder: boolean, selectedIds: Set<string>) {
     const row = document.createElement('div');
     const selected = selectedIds.has(layer.id);
-    row.className = 'layer-row' + (inFolder ? ' in-folder' : '') + (selected ? ' selected' : '') + (layer.locked ? ' locked' : '') + (layer.visible === false ? ' hidden-layer' : '') + (filtered ? ' filtered' : '');
+    row.className = 'layer-row' + (inFolder ? ' in-folder' : '') + (selected ? ' selected' : '') + (layer.locked ? ' locked' : '') + (layer.visible === false ? ' hidden-layer' : '');
     row.dataset.drag = `layer:${layer.id}`;
     row.setAttribute('role', 'treeitem');
     row.setAttribute('aria-selected', String(selected));
@@ -84,39 +90,43 @@ export function createLayersPanel(options: {
     return row;
   }
 
-  function folderGroup(unit: FolderUnit, selectedIds: Set<string>, filtered: boolean) {
+  function folderGroup(unit: FolderUnit, selectedIds: Set<string>) {
+    const children = unit.layers.filter(matchesFilter);
+    if (filter && !children.length) return null;
+    const expanded = !!filter || !unit.folder.collapsed;
+    const disclosureLabel = expanded ? 'Collapse folder' : 'Expand folder';
     const group = document.createElement('div');
-    group.className = 'folder-group' + (unit.folder.collapsed ? ' collapsed' : '');
+    group.className = 'folder-group' + (expanded ? '' : ' collapsed');
     group.dataset.folderGroup = unit.folder.id;
-    const children = unit.layers.filter(layer => !filter || layer.name.toLowerCase().includes(filter));
     const head = document.createElement('div');
     head.className = 'layer-row folder-row';
     head.dataset.drag = `folder:${unit.folder.id}`;
     head.draggable = !filter;
     head.setAttribute('role', 'treeitem');
-    head.setAttribute('aria-expanded', String(!unit.folder.collapsed));
+    head.setAttribute('aria-expanded', String(expanded));
     head.setAttribute('aria-label', `Folder ${unit.folder.name}, ${unit.layers.length} ${unit.layers.length === 1 ? 'layer' : 'layers'}`);
     head.innerHTML = `
       <span class="drag-handle" aria-hidden="true">${icons.grip}</span>
-      <button class="folder-toggle" data-folder-toggle title="${unit.folder.collapsed ? 'Expand folder' : 'Collapse folder'}" aria-label="${unit.folder.collapsed ? 'Expand folder' : 'Collapse folder'}">${unit.folder.collapsed ? icons.chevronRight : icons.chevron}</button>
+      <button class="folder-toggle" data-folder-toggle title="${filter ? 'Expanded for filter' : disclosureLabel}" aria-label="${filter ? 'Expanded for filter' : disclosureLabel}" ${filter ? 'disabled' : ''}>${expanded ? icons.chevron : icons.chevronRight}</button>
       <span class="folder-glyph" aria-hidden="true">${icons.folder}</span>
       <button class="layer-name folder-name" title="Double-click to rename">${escapeHtml(unit.folder.name)}</button>
       <span class="folder-count">${children.length}</span>
       <button class="folder-menu" title="Folder actions" aria-label="Folder actions" aria-haspopup="menu">${icons.more}</button>`;
     group.append(head);
-    if (!unit.folder.collapsed) {
+    if (expanded) {
       const hostChildren = document.createElement('div');
       hostChildren.className = 'folder-children';
       hostChildren.dataset.folder = unit.folder.id;
       hostChildren.setAttribute('role', 'group');
-      for (const layer of unit.layers) {
-        const match = !filter || layer.name.toLowerCase().includes(filter);
-        hostChildren.append(layerRow(layer, true, selectedIds, !match));
-      }
-      if (!children.length) hostChildren.innerHTML = filter ? '<p class="folder-empty">No matching layers</p>' : '<p class="folder-empty">Drop layers here</p>';
+      for (const layer of children) hostChildren.append(layerRow(layer, true, selectedIds));
+      if (!children.length) hostChildren.innerHTML = '<p class="folder-empty">Drop layers here</p>';
       group.append(hostChildren);
     }
     return group;
+  }
+
+  function matchesFilter(layer: Layer) {
+    return layer.name.toLowerCase().includes(filter);
   }
 
   function render() {
@@ -126,39 +136,55 @@ export function createLayersPanel(options: {
     if (external && !selection.includes(external)) selection = [external];
     else if (!external && selection.length) selection = [];
     const selectedIds = new Set(selection);
-    const search = (filter.trim() || '').toLowerCase();
+    const active = document.activeElement;
+    const focusedRow = active?.closest<HTMLElement>('.layer-row');
+    const focusedControl = focusedRow && list.contains(focusedRow) ? rowControls.find(selector => active?.matches(selector)) : undefined;
+    const previousIndex = focusedControl ? [...list.querySelectorAll('.layer-row')].indexOf(focusedRow!) : -1;
 
-    list.innerHTML = '';
+    const rows = document.createDocumentFragment();
     const units = stackUnits(cfg);
     if (!units.length) {
-      list.innerHTML = '<div class="layer-empty-state"><b>No layers yet</b></div>';
-      return;
-    }
-    for (const unit of units) {
-      if (unit.kind === 'folder') list.append(folderGroup(unit, selectedIds, !!search));
-      else {
-        const match = !search || unit.layer.name.toLowerCase().includes(search);
-        list.append(layerRow(unit.layer, false, selectedIds, !match));
+      const empty = document.createElement('div');
+      empty.className = 'layer-empty-state';
+      empty.textContent = 'No layers yet';
+      rows.append(empty);
+    } else {
+      for (const unit of units) {
+        const row = unit.kind === 'folder' ? folderGroup(unit, selectedIds)
+          : matchesFilter(unit.layer) ? layerRow(unit.layer, false, selectedIds) : null;
+        if (row) rows.append(row);
+      }
+      if (!filter) {
+        const tail = document.createElement('div');
+        tail.className = 'layer-tail';
+        tail.dataset.dropTail = 'true';
+        tail.textContent = 'Drop here to move out of a folder';
+        rows.append(tail);
       }
     }
-    const tail = document.createElement('div');
-    tail.className = 'layer-tail';
-    tail.dataset.dropTail = 'true';
-    tail.textContent = 'Drop here to move out of a folder';
-    list.append(tail);
+    const message = units.length && filter && !rows.childElementCount ? 'No matching layers. Try a different name.' : '';
+    if (filterStatus.textContent !== message) filterStatus.textContent = message;
+    list.replaceChildren(rows);
+
+    if (focusedControl && focusedRow) {
+      const replacement = list.querySelector<HTMLElement>(`[data-drag="${CSS.escape(focusedRow.dataset.drag ?? '')}"] ${focusedControl}:not(:disabled)`);
+      const names = list.querySelectorAll<HTMLElement>('.layer-name');
+      const fallback = filter ? search : names[Math.min(previousIndex, names.length - 1)] ?? document.getElementById('import');
+      (replacement ?? fallback)?.focus({ preventScroll: true });
+    }
   }
 
   function renderMeta() {
     const cfg = options.getScene();
+    const folderCount = foldersOf(cfg).length;
     const meta = document.getElementById('layer-meta');
     if (meta) {
-      const folders = foldersOf(cfg).length;
       const parts = [`${cfg.layers.length} ${cfg.layers.length === 1 ? 'layer' : 'layers'}`];
-      if (folders) parts.push(`${folders} ${folders === 1 ? 'folder' : 'folders'}`);
+      if (folderCount) parts.push(`${folderCount} ${folderCount === 1 ? 'folder' : 'folders'}`);
       meta.textContent = parts.join(' · ');
     }
     const searchRow = document.getElementById('layer-search-wrap');
-    if (searchRow) searchRow.hidden = cfg.layers.length <= searchThreshold;
+    if (searchRow) searchRow.hidden = cfg.layers.length <= searchThreshold && !folderCount && !filter;
   }
 
   function renderAll() {
@@ -464,12 +490,20 @@ export function createLayersPanel(options: {
   }
 
   function setFilter(value: string) {
-    filter = value.toLowerCase();
+    filter = value.trim().toLowerCase();
     renderAll();
   }
 
-  const search = document.getElementById('layer-search') as HTMLInputElement | null;
-  if (search) search.oninput = () => setFilter(search.value);
+  if (search) {
+    search.oninput = () => setFilter(search.value);
+    search.onkeydown = event => {
+      if (event.key !== 'Escape' || !search.value) return;
+      event.preventDefault();
+      search.value = '';
+      setFilter('');
+      if (search.closest('[hidden]')) document.getElementById('import')?.focus();
+    };
+  }
 
   const api = {
     render: renderAll,
@@ -480,10 +514,9 @@ export function createLayersPanel(options: {
     clearSelection: () => setSelection([]),
     focusLayer: (id: string) => {
       renderAll();
-      const row = list.querySelector<HTMLElement>(`[data-drag="layer:${id}"]`);
+      const row = list.querySelector<HTMLElement>(`[data-drag="${CSS.escape(`layer:${id}`)}"]`);
       row?.scrollIntoView({ block: 'nearest' });
     },
-    getFilter: () => filter,
   };
   return api;
 }

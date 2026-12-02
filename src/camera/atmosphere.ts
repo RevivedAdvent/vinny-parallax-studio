@@ -1,5 +1,9 @@
 import { clamp, drift, seededValue } from './easing.ts';
 import { resolvedDepth } from './layer-effects.ts';
+import {
+  effectRegionFrame, regionContainsPoint, regionFrameToLocal, regionLocalToFrame, regionRotatedBounds,
+  normalizeRotation, type RegionFrame, type RegionRenderPosition, type Point,
+} from './atmosphere-region.ts';
 import type { CameraSceneConfig } from './types.ts';
 
 /**
@@ -103,6 +107,18 @@ export interface AtmosphereEffect {
   direction?: number; lifetime?: number; depthSpread?: number; textureLayerId?: string;
   rotationSpeed?: number; drift?: number; oscillation?: number;
   regionX?: number; regionY?: number; regionWidth?: number; regionHeight?: number;
+  /**
+   * Clockwise rotation of the effect region in degrees, around its centre.
+   * `regionX`/`regionY` stay the top-left of the *unrotated* local rectangle.
+   */
+  regionRotation?: number;
+  /**
+   * Where a region-compatible effect is composited relative to the artwork.
+   * Missing values mean `foreground`, preserving older projects exactly.
+   */
+  renderPosition?: RegionRenderPosition;
+  /** Stable artwork layer id; only meaningful with `renderPosition: 'behindLayer'`. */
+  renderBehindLayerId?: string;
   mode?: 'snow' | 'ash'; glow?: number; pulse?: number; size?: number;
   streakLength?: number; streakWidth?: number; droplets?: number;
   /** Foliage wind. */
@@ -137,14 +153,33 @@ export interface AtmosphereParticle {
 
 export interface FogBand { x: number; y: number; width: number; height: number; alpha: number; drift: number }
 export interface LightRay { x: number; y: number; angle: number; length: number; width: number; alpha: number }
-export interface RippleRing { x: number; y: number; radius: number; width: number; alpha: number }
+export interface RippleRing { x: number; y: number; radius: number; width: number; alpha: number; rotation?: number }
 
-export type AtmosphereOverlay =
+/**
+ * Rotated region in output-frame pixels. The renderer masks an overlay with this
+ * exact rectangle, so the visible area matches the Region Selector outline.
+ */
+export interface AtmosphereOverlayRegion {
+  cx: number; cy: number; halfWidth: number; halfHeight: number; rotation: number;
+}
+
+/** Every overlay keeps the identity and rendering position of its source effect. */
+export interface AtmosphereOverlayMeta {
+  effectId: string;
+  kind: AtmosphereKind;
+  renderPosition: RegionRenderPosition;
+  renderBehindLayerId?: string;
+  region?: AtmosphereOverlayRegion;
+}
+
+type AtmosphereOverlayBody =
   | { type: 'fog'; color: string; softness: number; seed: number; bands: FogBand[] }
   | { type: 'rays'; color: string; rays: LightRay[] }
   | { type: 'particles'; variant: 'dust' | 'leaves' | 'rain' | 'snow' | 'fireflies' | 'mist';
       color: string; textureLayerId?: string; glow: number; particles: AtmosphereParticle[] }
   | { type: 'ripples'; color: string; rings: RippleRing[] };
+
+export type AtmosphereOverlay = AtmosphereOverlayMeta & AtmosphereOverlayBody;
 
 export interface AtmosphereState {
   layers: Record<string, AtmosphereLayerAdjustment>;
@@ -178,8 +213,26 @@ const defaults: Record<AtmosphereKind, Partial<AtmosphereEffect>> = {
   waterfall: { loop: true, mistCount: 24, mistSize: 10, mistSpeed: 40, mistOpacity: .3, mistDirection: 270, mistSoftness: .7, softness: .7, rippleCount: 3, rippleAmplitude: .4, rippleRadius: 90, rippleSpeed: .6, rippleSpacing: 110, rippleOpacity: .25, regionX: .35, regionY: .45, regionWidth: .3, regionHeight: .45, color: '#dfeaf0' },
 };
 
+/**
+ * The effects whose geometry is a real rectangle. Only these expose the Region
+ * Selector workflow: region placement, region rotation and rendering position.
+ * Fog, haze, rays, blur, ambient light, foliage and clouds are deliberately
+ * absent — their geometry is not a rectangle (see the catalogue descriptions).
+ */
+export const regionCompatibleKinds: AtmosphereKind[] =
+  ['dust', 'leaves', 'fireflies', 'rain', 'snow', 'waterfall'];
+
+/** Effects that import a region from the Region Selector tool. */
+export const supportsRegionSelector = (kind: AtmosphereKind): boolean => regionCompatibleKinds.includes(kind);
+
 export function atmosphereDefaults(kind: AtmosphereKind): Partial<AtmosphereEffect> {
-  return { ...defaults[kind], target: ['foliage', 'clouds', 'defocus'].includes(kind) ? 'layers' : 'scene' };
+  const base: Partial<AtmosphereEffect> = {
+    ...defaults[kind], target: ['foliage', 'clouds', 'defocus'].includes(kind) ? 'layers' : 'scene',
+  };
+  if (!supportsRegionSelector(kind)) return base;
+  // Region rotation and the foreground compositing position are the defaults for
+  // every region-compatible effect, matching the pre-region rendering order.
+  return { ...base, regionRotation: base.regionRotation ?? 0, renderPosition: base.renderPosition ?? 'foreground' };
 }
 
 const number = (value: unknown, label: string) => {
@@ -189,6 +242,9 @@ const number = (value: unknown, label: string) => {
 const range = (value: unknown, min: number, max: number, label: string) => clamp(number(value, label), min, max);
 const color = (value: unknown, fallback: string) =>
   typeof value === 'string' && /^#[0-9a-fA-F]{6}$/.test(value) ? value.toLowerCase() : fallback;
+/** Rotation is repaired rather than rejected: a bad value must never drop an effect. */
+const degrees = (value: unknown) =>
+  normalizeRotation(clamp(typeof value === 'number' && Number.isFinite(value) ? value : 0, -180, 180));
 const durationOf = (scene: CameraSceneConfig) => scene.totalFrames / scene.fps;
 const layerIdsOf = (scene: CameraSceneConfig, value: unknown) => {
   if (!Array.isArray(value)) return [];
@@ -267,6 +323,7 @@ export function validateAtmosphere(scene: CameraSceneConfig): void {
           regionY: range(pick('regionY') ?? 0, 0, 1, `${kind}.regionY`),
           regionWidth: range(pick('regionWidth') ?? 1, .02, 1, `${kind}.regionWidth`),
           regionHeight: range(pick('regionHeight') ?? 1, .02, 1, `${kind}.regionHeight`),
+          regionRotation: degrees(pick('regionRotation') ?? 0),
           rotationSpeed: range(pick('rotationSpeed') ?? (kind === 'leaves' ? 25 : 0), -360, 360, `${kind}.rotationSpeed`),
           glow: range(pick('glow') ?? .7, 0, 1, `${kind}.glow`),
           pulse: range(pick('pulse') ?? 2.5, .2, 20, `${kind}.pulse`),
@@ -338,7 +395,21 @@ export function validateAtmosphere(scene: CameraSceneConfig): void {
         regionY: range(pick('regionY') ?? 0, 0, 1, 'waterfall.regionY'),
         regionWidth: range(pick('regionWidth') ?? 1, .02, 1, 'waterfall.regionWidth'),
         regionHeight: range(pick('regionHeight') ?? 1, .02, 1, 'waterfall.regionHeight'),
+        regionRotation: degrees(pick('regionRotation') ?? 0),
       });
+      if (supportsRegionSelector(kind)) {
+        // Missing values keep old projects exactly as they were: foreground, no layer.
+        const position: RegionRenderPosition = raw.renderPosition === 'background' || raw.renderPosition === 'behindLayer'
+          ? raw.renderPosition : 'foreground';
+        effect.renderPosition = 'foreground';
+        if (position === 'background') effect.renderPosition = 'background';
+        else if (position === 'behindLayer') {
+          const behind = typeof raw.renderBehindLayerId === 'string'
+            && scene.layers.some(layer => layer.id === raw.renderBehindLayerId) ? raw.renderBehindLayerId : undefined;
+          // A deleted reference falls back safely instead of leaving dead data behind.
+          if (behind) { effect.renderPosition = 'behindLayer'; effect.renderBehindLayerId = behind; }
+        }
+      }
       if (kind === 'leaves') effect.textureLayerId = textureLayerId;
       kept.push(effect);
     } catch {
@@ -393,6 +464,16 @@ export function evaluateAtmosphere(scene: CameraSceneConfig, seconds: number, in
     if (elapsed < 0 || elapsed > effect.duration + 1e-9) continue;
     const seed = effect.seed ?? 11;
     const scope = effect.target === 'layers' && effect.layerIds?.length ? effect.layerIds : allLayers;
+    // Every overlay carries its source effect so the renderer can route and mask it.
+    const regionCompatible = supportsRegionSelector(effect.kind);
+    const meta: AtmosphereOverlayMeta = {
+      effectId: effect.id,
+      kind: effect.kind,
+      renderPosition: effect.renderPosition ?? 'foreground',
+      ...(effect.renderPosition === 'behindLayer' && effect.renderBehindLayerId
+        ? { renderBehindLayerId: effect.renderBehindLayerId } : {}),
+      ...(regionCompatible ? { region: overlayRegion(scene, effect) } : {}),
+    };
 
     switch (effect.kind) {
       case 'foliage': {
@@ -499,7 +580,7 @@ export function evaluateAtmosphere(scene: CameraSceneConfig, seconds: number, in
             drift: drift(phase, seed + 3) * 12,
           });
         }
-        state.overlays.push({ type: 'fog', color: effect.color ?? '#cfd8cf', softness: effect.softness ?? .65, seed, bands });
+        state.overlays.push({ ...meta, type: 'fog', color: effect.color ?? '#cfd8cf', softness: effect.softness ?? .65, seed, bands });
         break;
       }
       case 'rays': {
@@ -520,7 +601,7 @@ export function evaluateAtmosphere(scene: CameraSceneConfig, seconds: number, in
             alpha,
           });
         }
-        state.overlays.push({ type: 'rays', color: effect.color ?? '#fff2cc', rays });
+        state.overlays.push({ ...meta, type: 'rays', color: effect.color ?? '#fff2cc', rays });
         break;
       }
       case 'dust':
@@ -531,6 +612,7 @@ export function evaluateAtmosphere(scene: CameraSceneConfig, seconds: number, in
         const particles = particleField(scene, effect, elapsed, seed, amount);
         if (particles.length) {
           state.overlays.push({
+            ...meta,
             type: 'particles', variant: effect.kind,
             color: effect.kind === 'snow' && effect.mode === 'ash' ? '#b9b6b1' : effect.color ?? '#ffffff',
             textureLayerId: effect.textureLayerId,
@@ -543,21 +625,31 @@ export function evaluateAtmosphere(scene: CameraSceneConfig, seconds: number, in
       case 'waterfall': {
         const particles = mistField(scene, effect, elapsed, seed, amount);
         if (particles.length) {
-          state.overlays.push({ type: 'particles', variant: 'mist', color: effect.color ?? '#dfeaf0', glow: 0, particles });
+          state.overlays.push({ ...meta, type: 'particles', variant: 'mist', color: effect.color ?? '#dfeaf0', glow: 0, particles });
         }
         const rings: RippleRing[] = [];
         const count = Math.round(effect.rippleCount ?? 3);
+        const frame = effectRegionFrame(scene, effect);
         for (let index = 0; index < count; index++) {
           const phase = ((elapsed * (effect.rippleSpeed ?? .6) + index / count) % 1 + 1) % 1;
+          // Ripple origins are placed along the lower edge in local region space and
+          // then carried through the region rotation, so the ring line tilts with it.
+          const local = {
+            x: clamp(((index + .5) / count - .5) * frame.halfWidth * 2 + drift(elapsed * .2 + index, seed) * 20,
+              -frame.halfWidth, frame.halfWidth),
+            y: frame.halfHeight * (2 * (.75 + unit(seed, index, 2) * .2) - 1),
+          };
+          const placement = regionLocalToFrame(frame, local);
           rings.push({
-            x: (effect.regionX ?? 0) * scene.width + (index + .5) / count * (effect.regionWidth ?? 1) * scene.width + drift(elapsed * .2 + index, seed) * 20,
-            y: (effect.regionY ?? .6) * scene.height + (effect.regionHeight ?? .4) * scene.height * (.75 + unit(seed, index, 2) * .2),
+            x: placement.x,
+            y: placement.y,
             radius: (effect.rippleRadius ?? 90) * (.15 + phase * (.45 + (effect.rippleAmplitude ?? .4) * .4)),
             width: 1 + (1 - phase) * 2,
             alpha: (effect.rippleOpacity ?? .25) * (1 - phase) * amount,
+            rotation: frame.rotation,
           });
         }
-        state.overlays.push({ type: 'ripples', color: effect.color ?? '#dfeaf0', rings });
+        state.overlays.push({ ...meta, type: 'ripples', color: effect.color ?? '#dfeaf0', rings });
         break;
       }
       default: break;
@@ -566,20 +658,35 @@ export function evaluateAtmosphere(scene: CameraSceneConfig, seconds: number, in
   return state;
 }
 
-function regionOf(scene: CameraSceneConfig, effect: AtmosphereEffect) {
-  return {
-    x: (effect.regionX ?? 0) * scene.width,
-    y: (effect.regionY ?? 0) * scene.height,
-    width: Math.max(1, (effect.regionWidth ?? 1) * scene.width),
-    height: Math.max(1, (effect.regionHeight ?? 1) * scene.height),
-  };
+/** Region in output-frame pixels, shared by the mask and the particle field. */
+function overlayRegion(scene: CameraSceneConfig, effect: AtmosphereEffect): AtmosphereOverlayRegion {
+  const frame = effectRegionFrame(scene, effect);
+  return { cx: frame.cx, cy: frame.cy, halfWidth: frame.halfWidth, halfHeight: frame.halfHeight, rotation: frame.rotation };
+}
+
+/** Wrap one local axis value back inside [-half, half]. */
+function wrapLocal(value: number, half: number) {
+  const size = half * 2;
+  if (!(size > 0)) return 0;
+  return -half + ((((value + half) % size) + size) % size);
 }
 
 /**
- * One deterministic field for dust, leaves, rain, snow and fireflies. Particle
- * indices, seeds and absolute elapsed time fully determine every value, so the
- * same timestamp always yields the same particle layout.
+ * Allowed output-frame rectangle for leaves targeted at artwork layers: the
+ * rotated region's bounds intersected with the valid layer bounds, so candidate
+ * particles can never leave the artwork area.
  */
+function allowedFrameBounds(scene: CameraSceneConfig, effect: AtmosphereEffect, frame: RegionFrame) {
+  const bounds = layerBounds(scene, effect.layerIds ?? []);
+  if (!bounds) return null;
+  const region = regionRotatedBounds(frame);
+  const left = Math.max(region.x, bounds.x), top = Math.max(region.y, bounds.y);
+  const right = Math.min(region.x + region.width, bounds.x + bounds.width);
+  const bottom = Math.min(region.y + region.height, bounds.y + bounds.height);
+  if (right - left > 4 && bottom - top > 4) return { x: left, y: top, width: right - left, height: bottom - top };
+  return bounds;
+}
+
 function layerBounds(scene: CameraSceneConfig, ids: string[]) {
   let left = Infinity, top = Infinity, right = -Infinity, bottom = -Infinity;
   for (const id of ids) {
@@ -598,19 +705,37 @@ function layerBounds(scene: CameraSceneConfig, ids: string[]) {
   return { x: clippedLeft, y: clippedTop, width: clippedRight - clippedLeft, height: clippedBottom - clippedTop };
 }
 
+/**
+ * One deterministic field for dust, leaves, rain, snow and fireflies.
+ *
+ * Particles are spawned in local (unrotated) region coordinates, carried into
+ * the output frame through the region rotation, and then confined again in local
+ * space. Movement stays in output-frame directions — rotating a region must not
+ * rotate gravity or the wind — while the wrap bounds rotate with the region.
+ */
 function particleField(scene: CameraSceneConfig, effect: AtmosphereEffect, elapsed: number, seed: number, amount: number): AtmosphereParticle[] {
-  let region = regionOf(scene, effect);
-  if (effect.kind === 'leaves' && effect.target === 'layers' && effect.layerIds?.length) {
-    const bounds = layerBounds(scene, effect.layerIds);
-    if (bounds) {
-      const right = Math.min(region.x + region.width, bounds.x + bounds.width);
-      const bottom = Math.min(region.y + region.height, bounds.y + bounds.height);
-      const left = Math.max(region.x, bounds.x), top = Math.max(region.y, bounds.y);
-      region = right - left > 4 && bottom - top > 4
-        ? { x: left, y: top, width: right - left, height: bottom - top }
-        : bounds;
-    }
-  }
+  const frame = effectRegionFrame(scene, effect);
+  const allowed = effect.kind === 'leaves' && effect.target === 'layers' && effect.layerIds?.length
+    ? allowedFrameBounds(scene, effect, frame) : null;
+
+  /**
+   * Confine an output-frame position to the rotated region. Wrapping keeps the
+   * flow continuous for drifting particles; clamping contains the oscillating
+   * ones. Leaf particles are additionally confined to their layer bounds.
+   */
+  const confine = (point: Point, mode: 'wrap' | 'clamp'): Point => {
+    const local = regionFrameToLocal(frame, point);
+    const settle = (value: number, half: number) => mode === 'wrap' ? wrapLocal(value, half) : clamp(value, -half, half);
+    const settled = regionLocalToFrame(frame, {
+      x: settle(local.x, frame.halfWidth), y: settle(local.y, frame.halfHeight),
+    });
+    if (!allowed) return settled;
+    return {
+      x: clamp(settled.x, allowed.x, allowed.x + allowed.width),
+      y: clamp(settled.y, allowed.y, allowed.y + allowed.height),
+    };
+  };
+
   const count = Math.round(effect.count ?? 20);
   const minSize = effect.sizeMin ?? 2, maxSize = Math.max(minSize, effect.sizeMax ?? 6);
   const minOpacity = effect.opacityMin ?? .2, maxOpacity = Math.max(minOpacity, effect.opacityMax ?? .8);
@@ -624,17 +749,20 @@ function particleField(scene: CameraSceneConfig, effect: AtmosphereEffect, elaps
     const sizeScale = .55 + depth * depthSpread * .9;
     const opacity = mix(minOpacity, maxOpacity, unit(seed, index, 3));
     const phase = ((elapsed / lifetime) + unit(seed, index, 1)) % 1;
-    const baseX = region.x + unit(seed, index, 4) * region.width;
-    const baseY = region.y + unit(seed, index, 5) * region.height;
+    // Spawn point in local region coordinates, then rotated into the frame.
+    const base = regionLocalToFrame(frame, {
+      x: (unit(seed, index, 4) * 2 - 1) * frame.halfWidth,
+      y: (unit(seed, index, 5) * 2 - 1) * frame.halfHeight,
+    });
 
     if (effect.kind === 'rain') {
       const travel = elapsed * (effect.speed ?? 700) * (.55 + depth * depthSpread * .9);
       const angle = rad(effect.angle ?? 12);
-      const x = wrap(baseX + travel * Math.tan(angle), region.x, region.width);
-      const y = wrap(baseY + travel, region.y, region.height);
+      // Gravity and the slant stay in output-frame coordinates; only the bounds rotate.
+      const point = confine({ x: base.x + travel * Math.tan(angle), y: base.y + travel }, 'wrap');
       const foreground = unit(seed, index, 7) < (effect.droplets ?? .3);
       particles.push({
-        x, y,
+        x: point.x, y: point.y,
         size: (effect.streakLength ?? 22) * (foreground ? 2.4 : 1),
         width: (effect.streakWidth ?? 1.4) * (foreground ? 2.6 : 1),
         opacity: opacity * (.5 + .5 * depthSpread) * (foreground ? 1.2 : .8) * amount,
@@ -646,22 +774,25 @@ function particleField(scene: CameraSceneConfig, effect: AtmosphereEffect, elaps
     if (effect.kind === 'fireflies') {
       const pulse = effect.pulse ?? 2.5;
       const wobble = effect.oscillation ?? .7;
-      const x = baseX + Math.sin(TAU * elapsed / pulse + index * 1.7) * 26 * wobble;
-      const y = baseY + Math.cos(TAU * elapsed / (pulse * 1.3) + index * 2.3) * 18 * wobble + Math.sin(TAU * elapsed / lifetime + index) * 6;
+      const point = confine({
+        x: base.x + Math.sin(TAU * elapsed / pulse + index * 1.7) * 26 * wobble,
+        y: base.y + Math.cos(TAU * elapsed / (pulse * 1.3) + index * 2.3) * 18 * wobble + Math.sin(TAU * elapsed / lifetime + index) * 6,
+      }, 'clamp');
       const glow = .25 + .75 * (.5 + .5 * Math.sin(TAU * elapsed / pulse * 1.6 + index));
-      particles.push({ x, y, size: mix(2, effect.size ?? 4, depth) * sizeScale, opacity: opacity * glow * amount, rotation: 0 });
+      particles.push({ x: point.x, y: point.y, size: mix(2, effect.size ?? 4, depth) * sizeScale, opacity: opacity * glow * amount, rotation: 0 });
       continue;
     }
 
     if (effect.kind === 'snow') {
       const speed = (effect.speed ?? 40) * (.5 + depth * depthSpread);
       const fall = elapsed * speed;
-      const x = wrap(baseX + Math.sin(TAU * elapsed / lifetime + index * 1.9) * (effect.oscillation ?? .7) * 42 * (1 + depth),
-        region.x, region.width);
-      const y = wrap(baseY + fall, region.y, region.height);
+      const point = confine({
+        x: base.x + Math.sin(TAU * elapsed / lifetime + index * 1.9) * (effect.oscillation ?? .7) * 42 * (1 + depth),
+        y: base.y + fall,
+      }, 'wrap');
       const ash = effect.mode === 'ash';
       particles.push({
-        x, y,
+        x: point.x, y: point.y,
         size: mix(minSize, maxSize, unit(seed, index, 6)) * sizeScale * (ash ? .7 : 1),
         opacity: opacity * (ash ? .7 : 1),
         rotation: ash ? elapsed * (effect.rotationSpeed ?? 0) + index * 40 : index * 30,
@@ -669,18 +800,20 @@ function particleField(scene: CameraSceneConfig, effect: AtmosphereEffect, elaps
       continue;
     }
 
-    // Dust and leaves drift with the wind, wrap inside the region and fade gently.
+    // Dust and leaves drift with the wind, wrap inside the rotated region and fade gently.
     const speed = (effect.speed ?? 18) * (.5 + depth * depthSpread);
     const wind = effect.direction ?? 90;
     const horizontal = Math.cos(rad(wind)) * speed * elapsed;
     const vertical = Math.sin(rad(wind)) * speed * elapsed * .35;
     const sway = drift(elapsed * .6 + index * 1.7, seed) * (effect.drift ?? .5) * 60;
-    const x = wrap(baseX + horizontal + sway, region.x, region.width);
-    const y = wrap(baseY + vertical + drift(elapsed * .35 + index, seed) * 20, region.y, region.height);
+    const point = confine({
+      x: base.x + horizontal + sway,
+      y: base.y + vertical + drift(elapsed * .35 + index, seed) * 20,
+    }, 'wrap');
     const fade = effect.kind === 'leaves' ? .7 + .3 * Math.sin(Math.PI * phase) : Math.sin(Math.PI * phase);
     const size = mix(minSize, maxSize, unit(seed, index, 6)) * sizeScale;
     particles.push({
-      x, y, size,
+      x: point.x, y: point.y, size,
       opacity: opacity * fade,
       rotation: effect.kind === 'leaves' ? index * 47 + elapsed * (effect.rotationSpeed ?? 25) : index * 19,
     });
@@ -689,15 +822,21 @@ function particleField(scene: CameraSceneConfig, effect: AtmosphereEffect, elaps
 }
 
 function mistField(scene: CameraSceneConfig, effect: AtmosphereEffect, elapsed: number, seed: number, amount: number): AtmosphereParticle[] {
-  const region = regionOf(scene, effect);
+  const frame = effectRegionFrame(scene, effect);
   const count = Math.round(effect.mistCount ?? 24);
+  const height = Math.max(1, frame.halfHeight * 2);
   const particles: AtmosphereParticle[] = [];
   for (let index = 0; index < count; index++) {
-    const phase = ((elapsed * (effect.mistSpeed ?? 40) / region.height) + unit(seed, index, 1)) % 1;
-    const x = region.x + unit(seed, index, 2) * region.width + Math.sin(TAU * phase + index) * 18 * (effect.mistSoftness ?? .7);
-    const y = region.y + region.height * (1 - phase);
+    const phase = ((elapsed * (effect.mistSpeed ?? 40) / height) + unit(seed, index, 1)) % 1;
+    // Rising mist: local y travels from the bottom edge (+half) to the top (-half).
+    const local = {
+      x: clamp((unit(seed, index, 2) * 2 - 1) * frame.halfWidth + Math.sin(TAU * phase + index) * 18 * (effect.mistSoftness ?? .7),
+        -frame.halfWidth, frame.halfWidth),
+      y: frame.halfHeight * (1 - 2 * phase),
+    };
+    const point = regionLocalToFrame(frame, local);
     const size = (effect.mistSize ?? 10) * (.7 + phase * 1.5) * (.6 + unit(seed, index, 3) * .8);
-    particles.push({ x, y, size, opacity: (effect.mistOpacity ?? .3) * Math.sin(Math.PI * phase) * amount, rotation: 0 });
+    particles.push({ x: point.x, y: point.y, size, opacity: (effect.mistOpacity ?? .3) * Math.sin(Math.PI * phase) * amount, rotation: 0 });
   }
   return particles;
 }

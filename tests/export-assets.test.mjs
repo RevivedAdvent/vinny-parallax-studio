@@ -1,9 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { execFileSync } from 'node:child_process';
-import { tmpdir } from 'node:os';
-import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { resolveLayerAsset, AssetError } from '../scripts/export-assets.mjs';
 import { validateExportRequest } from '../scripts/export-payload.mjs';
@@ -11,10 +8,9 @@ import { validateExportRequest } from '../scripts/export-payload.mjs';
 const root = fileURLToPath(new URL('../', import.meta.url));
 const pngBytes = readFileSync(root + 'public/assets/scene-01-normalized/vinny.png');
 const pngUrl = 'data:image/png;base64,' + pngBytes.toString('base64');
-const webpFile = join(tmpdir(), `vinny-assets-${process.pid}.webp`);
-const jpegFile = join(tmpdir(), `vinny-assets-${process.pid}.jpg`);
-execFileSync('ffmpeg', ['-v', 'error', '-y', '-i', root + 'public/assets/scene-01-normalized/background.png', webpFile]);
-execFileSync('ffmpeg', ['-v', 'error', '-y', '-i', root + 'public/assets/scene-01-normalized/background.png', '-q:v', '3', jpegFile]);
+// Two-pixel red squares keep asset validation independent of FFmpeg.
+const jpeg = 'data:image/jpeg;base64,/9j/4AAQSkZJRgABAgAAAQABAAD//gAPTGF2YzYzLjEuMTAyAP/bAEMACAQEBAQEBQUFBQUFBgYGBgYGBgYGBgcHBwgICAcHBwYGBwcICAgICQkJCAgICAkJCgoKDAwLCw4ODhERFP/EAEwAAQEAAAAAAAAAAAAAAAAAAAAGAQEBAAAAAAAAAAAAAAAAAAAGBxABAAAAAAAAAAAAAAAAAAAAABEBAAAAAAAAAAAAAAAAAAAAAP/AABEIAAIAAgMBIgACEQADEQD/2gAMAwEAAhEDEQA/AIsATX9//9k=';
+const webp = 'data:image/webp;base64,UklGRjwAAABXRUJQVlA4IDAAAADQAQCdASoCAAIAAgA0JaACdLoB+AADsAD+8Oj3/yC5YXXI1/8gP+QH/ID/+PIAAAA=';
 
 const resolve = (asset, name = 'Layer') => resolveLayerAsset({ id: 'l', name, asset });
 async function assertLayerError(promise, pattern) {
@@ -31,10 +27,8 @@ test('valid PNG data URL is preserved byte-for-byte', async () => {
   assert.equal(await resolve(pngUrl), pngUrl);
 });
 test('valid JPEG and WebP data URLs decode', async () => {
-  const jpeg = 'data:image/jpeg;base64,' + readFileSync(jpegFile).toString('base64');
-  const webp = 'data:image/webp;base64,' + readFileSync(webpFile).toString('base64');
-  assert.match(await resolve(jpeg), /^data:image\/jpeg;base64,/);
-  assert.match(await resolve(webp), /^data:image\/webp;base64,/);
+  assert.equal(await resolve(jpeg), jpeg);
+  assert.equal(await resolve(webp), webp);
 });
 test('malformed data URL is reported with its layer', async () => {
   await assertLayerError(resolve('data:image/png;base64,@@@', 'Hero'), /Layer "Hero": embedded artwork is malformed/);

@@ -164,7 +164,8 @@ try {
   });
   assert.equal(autoSaved, true, 'edits save automatically without clicking Save');
   await page.locator('[data-tab="export"]').click();
-  assert.equal(await page.locator('#export-panel button').allTextContents().then(labels => labels.join('|')), 'Export scene');
+  assert.equal(await page.locator('#export-panel button:visible').allTextContents().then(labels => labels.join('|')), 'Export scene');
+  assert.equal(await page.locator('#cancel-export').isHidden(), true, 'cancel is offered only while an export is active');
   await page.locator('input[name="export-scope"][value="all"]').check();
   assert.equal(await page.locator('#export').textContent(), 'Export story');
   await page.locator('input[name="export-scope"][value="current"]').check();

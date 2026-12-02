@@ -46,3 +46,43 @@
    Parallax scopes to its own host are repeated here. */
 #atmosphere-inspector .field-label{display:flex;flex-direction:column;gap:1px;min-width:0}
 #atmosphere-inspector .field-label small{color:#7f8c76;font-size:9.6px;font-weight:400;line-height:1.3}
+
+/* ---- Region Selector -------------------------------------------------------
+   A reusable placement tool, not an effect. The sidebar keeps a compact status
+   summary, the preview shows an SVG guide that is never part of the render, and
+   the inspector swaps to a single Region Transform card while it is active. */
+.atmosphere-region{margin:10px 0 4px;padding:8px;border:1px solid #2f3a2f;border-radius:5px;background:#0d120d}
+.atmosphere-region .panel-heading{margin:0 0 4px}
+.atmosphere-region .nav-help{margin:0 2px 7px;font-size:11px;line-height:1.5}
+.atmosphere-region-status{margin:6px 2px 0;font-size:11px;color:#9ba496;letter-spacing:.2px}
+#atmosphere-region-toggle{width:100%;color:#e0c99f}
+#atmosphere-region-toggle.active{border-color:var(--gold);background:#293024;color:#f0dfbe}
+[data-workspace=atmosphere] .region-transform .field{margin-bottom:6px}
+#atmosphere-inspector .region-status-line{margin:6px 0 8px;font-size:11px;color:#c3ccb6;letter-spacing:.2px}
+#atmosphere-inspector .region-actions{display:flex;gap:6px;flex-wrap:wrap}
+#atmosphere-inspector .region-actions button{flex:1 1 auto;padding:7px 8px;font-size:11px;border:1px solid #424b3f;border-radius:4px;background:#171e18;color:#e2e6d8}
+#atmosphere-inspector .region-actions button.outline{background:var(--gold);border-color:var(--gold);color:#25251d;font-weight:600}
+#atmosphere-inspector .region-actions button:hover{background:#2a3329;color:#f0f3ea}
+#atmosphere-inspector .region-actions button.outline:hover{background:#e3c191;color:#25251d}
+.region-summary{margin:4px 0 6px;font-size:11px;color:#b9c4ac;font-family:var(--font-mono,monospace);letter-spacing:.2px}
+.region-import{width:100%;padding:7px 8px;font-size:11px;border:1px solid #424b3f;border-radius:4px;color:#e0c99f}
+.region-import:disabled{opacity:.45;cursor:not-allowed}
+.region-import-hint{margin:5px 0 0;font-size:10.8px;color:#7f8c76}
+.region-import-hint[hidden]{display:none}
+
+/* Preview guide. The overlay tracks the displayed engine canvas exactly, is
+   inert when the tool is inactive, and is never drawn into the scene. */
+.atmosphere-region-overlay{position:absolute;z-index:3;pointer-events:none;touch-action:none;user-select:none}
+.atmosphere-region-overlay.is-active{pointer-events:auto;cursor:move}
+.atmosphere-region-overlay.is-active.is-drawing{cursor:crosshair}
+.atmosphere-region-svg{display:block;width:100%;height:100%;overflow:visible}
+.region-outline{pointer-events:none}
+.region-fill{pointer-events:none}
+.region-handle,.region-rotation-handle{cursor:pointer}
+.region-handle:hover,.region-rotation-handle:hover{fill:#d6b17e;fill-opacity:.55}
+.atmosphere-region-overlay.is-editing .region-centre{display:block}
+.region-rotation-label{pointer-events:none;letter-spacing:.4px}
+[data-workspace]:not([data-workspace=atmosphere]) .atmosphere-region-overlay{display:none}
+@media(max-width:820px){.atmosphere-region{margin:8px 0 4px}#atmosphere-inspector .region-actions button{flex:1 1 30%}}
+/* `display:flex` on `.field` would otherwise beat the default [hidden] rule. */
+#atmosphere-inspector .region-behind-field[hidden]{display:none}

@@ -20,7 +20,7 @@ const port = await new Promise((yes, no) => {
 });
 process.env.EXPORT_SERVICE_URL = `http://127.0.0.1:${port}`;
 const runtime = await launch();
-let service, serviceLog = '', page;
+let service, serviceLog = '', page, passed = false;
 const errors = [], requests = [], results = [], references = new Map();
 function ffmpeg(args) {
   const result = spawnSync(process.env.FFMPEG_PATH || 'ffmpeg', ['-v', 'error', '-threads', '2', ...args], { maxBuffer: 32 * 1024 * 1024 });
@@ -141,9 +141,11 @@ try {
     console.log(`${scope}: ${frames} frames verified, preview PSNR ${Math.min(...comparisons.map(c => c.psnr)).toFixed(2)} dB`);
   }
   assert.equal(requests.length, 2); assert.equal(requests[0].project.scenes[0].atmosphere.length, 14);
-  // Failure handling: unusable artwork must fail with a named reason, not a broken video.
+  // The worker reports the missing layer and cleans up its temporary directory.
   const broken = structuredClone(project);
-  broken.scenes[0].layers[0].asset = '/assets/not-here.png';
+  const missingArt = '/assets/export-proof-missing.png';
+  broken.scenes[0].id = 'test-missing-export-artwork';
+  broken.scenes[0].layers[0].asset = missingArt;
   const before = (await readdir(work)).filter(name => name.startsWith('vinny-export')).length;
   const start = await fetch(`http://127.0.0.1:${port}/api/export`, { method: 'POST',
     headers: { 'content-type': 'application/json' }, body: JSON.stringify({ project: broken, sceneId: broken.scenes[0].id }) });
@@ -158,10 +160,16 @@ try {
   assert.equal(failed.error, true); assert.match(failed.status, /Unable to load .*file does not exist/);
   assert.equal((await fetch(`http://127.0.0.1:${port}/api/export/${jobId}/file`)).status, 404, 'no file is served for a failed job');
   assert.equal((await readdir(work)).filter(name => name.startsWith('vinny-export')).length, before, 'a failed job deletes its temporary directory immediately');
-  // The same failure must be visible in the UI, with the button usable again.
+  // Serve valid artwork to the editor only. The worker resolves project paths
+  // from disk and still reports the missing file when the UI requests export.
+  await page.route(new URL(missingArt, runtime.url).href, route => route.fulfill({
+    contentType: 'image/png',
+    body: Buffer.from(project.scenes[0].layers[0].asset.split(',')[1], 'base64'),
+  }));
   await page.locator('#project-file').setInputFiles({ name: 'broken.story.json', mimeType: 'application/json',
     buffer: Buffer.from(JSON.stringify(broken)) });
-  await page.waitForFunction(() => { try { return window.cameraStudio.getState().config.layers.length > 0; } catch { return false; } }, null, { timeout: 60000 });
+  await page.waitForFunction(id => window.cameraStudio?.getState().config?.id === id,
+    broken.scenes[0].id, { timeout: 60000 });
   await page.locator('[data-tab="export"]').click();
   await page.locator('input[name="export-scope"][value="current"]').check();
   await page.locator('#export').click();
@@ -169,17 +177,17 @@ try {
   assert.match(await page.locator('#export-status').innerText(), /Export failed\. Unable to load .*file does not exist/);
   assert.equal(await page.locator('#export').isDisabled(), false, 'the export button recovers after a failure');
   assert.equal(await page.locator('#export-download').isHidden(), true, 'no download link is offered for a failed export');
-  assert.equal(errors.filter(message => !/404 \(Not Found\)/.test(message)).length, 0, `unexpected browser errors: ${errors.join(' | ')}`);
   const missing = await fetch(`http://127.0.0.1:${port}/api/export`, { method: 'POST', headers: { 'content-type': 'application/json' },
     body: JSON.stringify({ project: { scenes: [{ ...broken.scenes[0], layers: [{ ...broken.scenes[0].layers[0], asset: 'blob:http://127.0.0.1/x' }] }] } }) });
   assert.equal(missing.status, 400); assert.match((await missing.json()).error, /blob reference/);
   assert.deepEqual(errors, [], 'no browser console, request or page errors');
+  passed = true;
   console.log('EXPORT E2E PASSED');
 } finally {
   if (service) { service.kill('SIGTERM'); if (service.exitCode === null) await once(service, 'exit'); }
   await runtime.close();
   await writeFile(resolve(out, 'service.log'), serviceLog);
   const leftovers = (await readdir(work)).filter(name => name.startsWith('vinny-export'));
-  await writeFile(resolve(out, 'results.json'), JSON.stringify({ pass: results.length === 2 && errors.length === 0, results, errors, leftovers }, null, 2));
+  await writeFile(resolve(out, 'results.json'), JSON.stringify({ pass: passed && leftovers.length === 0, results, errors, leftovers }, null, 2));
   assert.deepEqual(leftovers, [], 'service shutdown removes result and failed-job directories');
 }

@@ -1,7 +1,6 @@
 // Production-build check: the built `dist` bundle must render the same frames as
 // the Vite dev server, using local assets only and with no page errors.
-// The recorded PNG master is compared too when `output/camera-phase1/manifest.json`
-// exists, but it is not required (run `npm run render:frames` to create it).
+// Set STUDIO_MASTER_MANIFEST to compare against a separately recorded PNG master.
 import { createServer } from 'node:http';
 import { readFile, writeFile, mkdir } from 'node:fs/promises';
 import { once } from 'node:events';
@@ -50,7 +49,7 @@ async function captureFrames(browser, base, { localOnly = false } = {}) {
   return { shots, errors, external };
 }
 
-// The built studio shell must serve the current UI, not a stale bundle.
+// Check the built studio shell and wait for the example scene to finish loading.
 async function checkStudioUI(browser, base) {
   const page = await browser.newPage({ viewport: { width: 1440, height: 1050 } });
   const errors = [], external = [];
@@ -67,7 +66,11 @@ async function checkStudioUI(browser, base) {
   assert.equal(await page.locator('#toggle-left, #toggle-right').count(), 0, 'dead sidebar toggles are gone');
   await page.evaluate(() => { document.querySelector('details.project-menu').open = true; });
   await page.locator('#example').click();
-  await page.waitForFunction(() => window.cameraStudio.getState().config.totalFrames === 1800, null, { timeout: 60000 });
+  await page.waitForFunction(expected => {
+    if (!window.cameraStudio?.ready) return false;
+    const config = window.cameraStudio.getState().config;
+    return config?.id === expected.id && config.layers.length === expected.layers;
+  }, { id: CAMERA_PROOF.id, layers: CAMERA_PROOF.layers.length }, { timeout: 60000 });
   const scene = await page.evaluate(() => window.cameraStudio.getState().config);
   assert.equal(scene.fps, 60); assert.equal(scene.totalFrames, 1800); assert.equal(scene.tracks.length, 0, 'example ships no legacy tracks');
   assert.equal(await page.locator('#scene-duration').inputValue(), '30');
@@ -90,9 +93,9 @@ try {
   assert.deepEqual(ui.external, [], 'production studio must load local assets only');
   assert.deepEqual(ui.errors, [], 'production studio must not throw');
 
-  let master = null;
-  try { master = JSON.parse(await readFile(resolve(dir, 'manifest.json'), 'utf8')); }
-  catch (error) { if (error.code !== 'ENOENT') throw error; }
+  const master = process.env.STUDIO_MASTER_MANIFEST
+    ? JSON.parse(await readFile(resolve(process.env.STUDIO_MASTER_MANIFEST), 'utf8'))
+    : null;
 
   for (const frame of frames) {
     const prod = production.shots.find(shot => shot.frame === frame), devShot = development.shots.find(shot => shot.frame === frame);

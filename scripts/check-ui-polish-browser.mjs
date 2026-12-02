@@ -74,7 +74,8 @@ try {
 
   await page.locator('[data-tab=animate]').click();
   await page.locator('#camera-basic-moves summary').click();
-  await page.locator('[data-preset=push]').click();
+  await page.locator('[data-preset=push]').press('Enter');
+  assert.equal(await page.locator('#context-inspector:focus').count(), 1, 'keyboard opens the effect inspector with focus');
   await page.locator('#effect-form button[type=submit]').click();
   await page.locator('[data-tab=effects]').click();
   await page.locator('.timeline-row[data-move]').waitFor();
@@ -92,6 +93,11 @@ try {
   await page.locator('#atmosphere-categories [data-atmosphere=fog]').click();
   assert.equal(await page.locator('#show-inspector').getAttribute('aria-expanded'), 'true');
   await page.locator('#atmosphere-inspector form').waitFor();
+  assert.equal(await page.locator('#context-inspector:focus').count(), 1, 'compact catalogue sends focus to the inspector');
+  await page.keyboard.press('Escape');
+  assert.equal(await page.locator('#show-inspector').getAttribute('aria-expanded'), 'false');
+  assert.equal(await page.locator('#show-inspector:focus').count(), 1, 'closing the compact inspector restores focus');
+  await page.locator('#show-inspector').click();
   await assertFits(page, 'tablet Atmosphere');
   await page.screenshot({ path: resolve(output, 'tablet-atmosphere.png') });
   await page.setViewportSize({width:1440,height:900});

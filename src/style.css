@@ -100,7 +100,6 @@ body.dragging-layers .layer-tail:hover{border-color:var(--gold);color:var(--gold
 .layer-row.locked .thumb{opacity:.45}
 .layer-row.hidden-layer .thumb{opacity:.28}
 .layer-row.hidden-layer .layer-name{color:#7f8a76;font-style:italic}
-.layer-row.filtered{display:none}
 .layer-row .drag-handle{flex:none;display:grid;place-items:center;width:10px;color:#5f6b58;cursor:grab}
 .layer-row:hover .drag-handle{color:#93a08a}
 .layer-row.dragging .drag-handle{cursor:grabbing}

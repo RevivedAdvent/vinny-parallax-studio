@@ -1,11 +1,10 @@
 node_modules/
 dist/
+.agents/
+graphify-out/
+docs/project-audit.txt
 output/*
 !output/.gitkeep
-!output/camera-phase1/
-output/camera-phase1/*
-!output/camera-phase1/README.md
-!output/camera-phase1/camera-core.json
 *.log
 *.pid
 __pycache__/

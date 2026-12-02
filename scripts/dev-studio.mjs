@@ -13,7 +13,6 @@ const exportScript = fileURLToPath(new URL('./export-server.mjs', import.meta.ur
 const children = [];
 const readiness = {};
 let shuttingDown = false;
-let exitCode = 0;
 
 function portInUse(port) {
   return new Promise(resolve => {
@@ -26,14 +25,13 @@ function portInUse(port) {
 function stop(code) {
   if (shuttingDown) return;
   shuttingDown = true;
-  exitCode = code;
-  for (const child of children) if (child.exitCode === null && !child.killed) child.kill('SIGTERM');
-  // Escalate after two seconds; exit regardless once children have had time to close.
+  process.exitCode = code;
+  const active = child => child.exitCode === null && child.signalCode === null;
+  for (const child of children) if (active(child)) child.kill('SIGTERM');
+  // Allow the worker to finish a pending Chromium launch and close its children.
   setTimeout(() => {
-    for (const child of children) if (child.exitCode === null) child.kill('SIGKILL');
-  }, 2000).unref();
-  setTimeout(() => process.exit(exitCode), 2500).unref();
-  if (children.every(child => child.exitCode !== null)) process.exit(code);
+    for (const child of children) if (active(child)) child.kill('SIGKILL');
+  }, 35000).unref();
 }
 
 function start(name, args, { env = {}, readyPattern }) {
@@ -84,23 +82,35 @@ function waitForReady() {
 }
 
 for (const [name, port, variable] of [['vite', vitePort, 'VITE_PORT'], ['export', exportPort, 'EXPORT_PORT']]) {
+  if (!Number.isInteger(port) || port < 1 || port > 65535) {
+    console.error(`${variable} must be an integer between 1 and 65535.`);
+    process.exit(1);
+  }
   if (await portInUse(port)) {
     console.error(`Port ${port} (${name}) is already in use. Stop the other process or set ${variable}.`);
     process.exit(1);
   }
 }
+if (vitePort === exportPort) {
+  console.error('VITE_PORT and EXPORT_PORT must be different.');
+  process.exit(1);
+}
 
 process.on('SIGINT', () => stop(0));
 process.on('SIGTERM', () => stop(0));
 
-start('export', [exportScript], { env: { EXPORT_PORT: String(exportPort) }, readyPattern: /listening on/ });
-start('vite', [viteBin, '--host', '127.0.0.1', '--port', String(vitePort), '--strictPort'], { readyPattern: /ready in|Local:/ });
+const exportUrl = `http://127.0.0.1:${exportPort}`;
+const allowedOrigins = [`http://127.0.0.1:${vitePort}`, `http://localhost:${vitePort}`, 'http://127.0.0.1:4173', 'http://localhost:4173', process.env.EXPORT_ALLOWED_ORIGINS].filter(Boolean).join(',');
+start('export', [exportScript], { env: { EXPORT_PORT: String(exportPort), EXPORT_ALLOWED_ORIGINS: allowedOrigins }, readyPattern: /listening on/ });
+start('vite', [viteBin, '--host', '127.0.0.1', '--port', String(vitePort), '--strictPort'], {
+  env: { EXPORT_SERVICE_URL: exportUrl }, readyPattern: /ready in|Local:/,
+});
 
 try {
   await waitForReady();
   console.log(`StoryStudio is ready.`);
   console.log(`  App:            http://127.0.0.1:${vitePort}`);
-  console.log(`  Export service: http://127.0.0.1:${exportPort} (MP4 export)`);
+  console.log(`  Export service: ${exportUrl} (MP4 export)`);
   console.log('Press Ctrl+C to stop both.');
 } catch (error) {
   console.error(`StoryStudio did not start: ${error.message}`);

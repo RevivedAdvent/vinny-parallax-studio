@@ -26,12 +26,6 @@ const rotate = (point: Point, deg: number): Point => {
 const clamp = (value: number, min: number, max: number) => Math.min(max, Math.max(min, value));
 const MIN_ZOOM = .4, MAX_ZOOM = 8;
 
-type Gesture =
-  | { kind: 'pan'; start: Point; panX: number; panY: number }
-  | { kind: 'move'; start: Point; ids: string[]; origins: { layer: { x?: number; y?: number } & Record<string, unknown>; x: number; y: number }[]; space: (point: Point) => Point; roll: number; camScale: number; baseZoom: number; factor: number[] }
-  | { kind: 'resize'; corner: number; ids: string[]; centre: Point; pivot: Point; layerScale: number; layerX: number; layerY: number; space: (point: Point) => Point; roll: number; camScale: number; baseZoom: number; factor: number; startRatio: number }
-  | { kind: 'rotate'; centre: Point; startAngle: number; startRotation: number; layer: Record<string, unknown> };
-
 /**
  * Direct manipulation for the Arrange preview: selection box, corner resize,
  * rotation handle and a pan/zoom view.
@@ -160,22 +154,6 @@ export function createArrangeViewport(options: {
     });
     const order = new Map(cfg.layers.map(layer => [layer.id, layer.order ?? 0]));
     return hits.reverse().sort((a, b) => (order.get(b.pose.id) ?? 0) - (order.get(a.pose.id) ?? 0));
-  }
-
-  /** Space conversion for direct manipulation: composition delta → layer delta. */
-  function makeSpace(view: AdjustView) {
-    const cfg = options.getScene();
-    const roll = view.roll, camScale = view.camera.scale || 1, baseZoom = cfg.camera.baseZoom || 1;
-    const factorOf = (depth: number) => 1 + view.uniformDelta + view.dollyDelta * depth;
-    return {
-      factorOf, roll, camScale, baseZoom,
-      /** composition-pixel delta → layer-space delta */
-      fromComp: (delta: Point, depth: number): Point => {
-        const scaled = rotate({ x: delta.x / camScale, y: delta.y / camScale }, -roll);
-        const factor = baseZoom * factorOf(depth) || 1;
-        return { x: scaled.x / factor, y: scaled.y / factor };
-      },
-    };
   }
 
   // ---- drawing ----------------------------------------------------------------
@@ -314,6 +292,7 @@ export function createArrangeViewport(options: {
   type Drag = MoveGesture | ResizeGesture | RotateGesture | PanGesture;
 
   let drag: Drag | null = null;
+  let dragPointer: { id: number; scene: CameraSceneConfig; changed: boolean } | null = null;
   let shiftHeld = false;
   const numberLayer = (layer: unknown) => layer as { x?: number; y?: number; scale?: number; rotation?: number };
 
@@ -441,9 +420,15 @@ export function createArrangeViewport(options: {
 
   // ---- pointer routing --------------------------------------------------------
 
+  function captureDrag(event: PointerEvent) {
+    if (!drag) return;
+    viewer.setPointerCapture(event.pointerId);
+    dragPointer = { id: event.pointerId, scene: options.getScene(), changed: false };
+  }
+
   viewer.addEventListener('pointerdown', event => {
-    if (!inArrange() || !tool) return;
-    if ((event.target as HTMLElement).closest('#arrange-toolbar')) return;
+    if (!inArrange() || !tool || dragPointer || !event.isPrimary) return;
+    if ((event.target as HTMLElement).closest('#arrange-toolbar, .empty-preview-content')) return;
     if (event.button !== 0 && event.button !== 1) return;
     if (!options.scene()) return;
     viewer.focus({ preventScroll: true });
@@ -451,7 +436,7 @@ export function createArrangeViewport(options: {
       event.preventDefault();
       drag = { kind: 'pan', start: { x: event.clientX, y: event.clientY }, panX, panY };
       viewer.classList.add('panning');
-      viewer.setPointerCapture(event.pointerId);
+      captureDrag(event);
       return;
     }
     const view = adjust();
@@ -462,7 +447,7 @@ export function createArrangeViewport(options: {
     if (handle) {
       event.preventDefault();
       if (handle.kind === 'rotate') startRotate(event); else startResize(event, handle.index);
-      if (drag) viewer.setPointerCapture(event.pointerId);
+      captureDrag(event);
       schedule();
       return;
     }
@@ -474,7 +459,7 @@ export function createArrangeViewport(options: {
       if (additive) { options.select(options.selection().filter(id => id !== alreadySelected.pose.id)); return; }
       event.preventDefault();
       startMove(event);
-      if (drag) viewer.setPointerCapture(event.pointerId);
+      captureDrag(event);
       return;
     }
 
@@ -498,7 +483,7 @@ export function createArrangeViewport(options: {
     if (!layer || layer.locked) { schedule(); return; }
     event.preventDefault();
     startMove(event);
-    if (drag) viewer.setPointerCapture(event.pointerId);
+    captureDrag(event);
   });
 
   viewer.addEventListener('pointermove', event => {
@@ -508,6 +493,7 @@ export function createArrangeViewport(options: {
       viewer.classList.toggle('over-handle', !!handle && tool === 'select');
       return;
     }
+    if (event.pointerId !== dragPointer?.id || dragPointer.scene !== options.getScene()) return;
     if (drag.kind === 'pan') {
       panX = drag.panX + (event.clientX - drag.start.x);
       panY = drag.panY + (event.clientY - drag.start.y);
@@ -515,20 +501,24 @@ export function createArrangeViewport(options: {
       return;
     }
     moveTo({ x: event.clientX, y: event.clientY });
+    dragPointer.changed = true;
     schedule();
   });
 
-  function endDrag(event: PointerEvent, commit: boolean) {
-    if (!drag) return;
-    const settled = commit && drag.kind !== 'pan';
+  function endDrag(pointerId: number) {
+    if (dragPointer?.id !== pointerId) return;
+    // Direct edits are already visible. Keep their last shown position if the OS interrupts the drag.
+    const settled = dragPointer.changed && dragPointer.scene === options.getScene();
     drag = null;
+    dragPointer = null;
     viewer.classList.remove('dragging-selection', 'panning');
-    if (viewer.hasPointerCapture(event.pointerId)) viewer.releasePointerCapture(event.pointerId);
+    if (viewer.hasPointerCapture(pointerId)) viewer.releasePointerCapture(pointerId);
     schedule();
-    if (settled) void options.commitLive();
+    if (settled) void options.commitLive().catch(error => options.notify(String(error)));
   }
-  viewer.addEventListener('pointerup', event => endDrag(event, true));
-  viewer.addEventListener('pointercancel', event => endDrag(event, false));
+  viewer.addEventListener('pointerup', event => endDrag(event.pointerId));
+  viewer.addEventListener('pointercancel', event => endDrag(event.pointerId));
+  viewer.addEventListener('lostpointercapture', event => endDrag(event.pointerId));
 
   // ---- wheel and keyboard -----------------------------------------------------
 
@@ -552,7 +542,10 @@ export function createArrangeViewport(options: {
 
   window.addEventListener('keydown', event => { if (event.key === 'Shift') shiftHeld = true; });
   window.addEventListener('keyup', event => { if (event.key === 'Shift') shiftHeld = false; });
-  window.addEventListener('blur', () => { shiftHeld = false; });
+  window.addEventListener('blur', () => {
+    shiftHeld = false;
+    if (dragPointer) endDrag(dragPointer.id);
+  });
 
   viewer.addEventListener('keydown', event => {
     if (!inArrange() || tool !== 'select' || event.target !== viewer) return;

@@ -1,40 +1,53 @@
 # StoryStudio
 
-A local editor for arranging illustrated layers and creating camera movements. Built with TypeScript, Vite and PixiJS.
+StoryStudio turns layered illustrations into cinematic clips. Arrange artwork on depth planes, animate a 2.5D camera, add environmental effects, and export a single scene or an ordered story as an MP4. The editor previews and exports through the same PixiJS renderer.
 
-## Start
+![StoryStudio Arrange workspace showing the layered Vinny illustration and layer transform controls](docs/storystudio-example.webp)
 
-Requires Node.js 22.18 or newer, npm, and a WebGL-capable browser.
+## Run locally
 
-```sh
-npm install
+Use Node.js 22.18 or newer, npm, and a WebGL-capable browser. For MP4 export, install FFmpeg with H.264 encoding support and FFprobe, then install Playwright Chromium.
+
+~~~sh
+npm ci
+npx playwright install chromium
 npm run dev
-```
+~~~
 
-Open the printed local URL. Projects are saved in the browser's IndexedDB; clearing browser storage can remove them.
+Open the local URL printed in the terminal. The launcher starts the editor and its export worker together. Choose **Open Vinny example** to try the included four-layer illustration.
 
-## Workflow
+## Make a clip
 
-1. Create a project and set scene duration in **Story**. New projects and scenes default to 60 FPS; existing scenes retain their frame rate.
-2. Import PNG, JPEG or WebP artwork in **Arrange**. Adjust layer position, scale, rotation, opacity and order.
-3. In **Camera Movements**, expand **Basic Cinematic Moves**, choose a move and set its timing and coordinates or scale. Use **Coordinate picker** to find a scene point and apply it to a move. Camera moves affect the whole composition independently of layer depth; new moves have constant-speed interpolation.
-4. In **Atmosphere**, add fog, haze, light, focus and weather effects. They are evaluated from absolute scene time, appear as grouped clips in **Timeline**, and keep their configuration when retimed. See [Atmosphere and visual effects](docs/animation.md#atmosphere-and-visual-effects).
-5. Preview with Play or the scrubber. In **Timeline**, view and edit movement start/end times, or edit and delete moves. Click **Save**.
-6. Use **Export** for a current-scene or all-scenes MP4. The local export service requires FFmpeg and FFprobe; see [MP4 export](docs/mp4-export.md).
+1. Import PNG, JPEG, or WebP artwork in **Arrange**. Position and scale layers, organize them in folders, and set their depth in **Parallax**.
+2. Add a push-in, truck, orbit, or another move in **Camera Movements**. For independent motion, add a layer effect in **Parallax**.
+3. Add lighting or weather in **Atmosphere**. Draw a region in the preview and apply it to a supported effect such as dust, snow, or drifting leaves.
+4. Play or scrub the preview and adjust clip timing in **Timeline**. Use **Story** to arrange scenes in playback order.
+5. Save your work. Under the project menu, use **Download project copy** to keep a portable backup with its artwork. Use **Export** for a silent 1080p, 60 fps H.264 video.
 
-Push-in aims at a scene X/Y point; zoom changes magnification without shifting the viewpoint. Because artwork is flat, push-in is a translation and scale approximation, not a true perspective-changing 3D dolly. [Camera movements](docs/animation.md) describes coordinates, combining moves and legacy projects.
+The project library uses IndexedDB. Keep using the same browser profile and exact local URL to reopen your library. Download project copies before clearing browser data, moving to another machine, or pausing work for an extended period.
 
-Older projects retain legacy layer animation and depth-based camera tracks. Adding a new camera movement asks before replacing legacy camera tracks; it does not remove layer animation. The standalone preview and historical camera lab and documents are preserved in [Legacy Code](Legacy%20Code/README.md). The archived camera system reference describes the older track implementation, not the current editor controls.
+## Build and verify
 
-## Tests
-
-```sh
+~~~sh
 npm test
 npm run build
-npm run test:camera-moves-browser  # requires Playwright Chromium
-npm run test:timeline-browser
-npm run test:atmosphere-browser
-npm run test:export-e2e          # full export proof: both buttons, decoded MP4s, preview parity
-```
+npm run test:production
+npm run test:ui-polish
+npm run test:project-recovery
+npm run test:export-e2e
+~~~
 
-Install the browser with `npx playwright install chromium` if needed. Export checks also require FFmpeg and FFprobe. `npm run test:animation-browser` covers the current camera-move and layer-effect editor (it writes `output/phase3/animation-ui-project.json`; the older `animated-project.json` fixture used by the animation export checks is left untouched). `npm run test:production` needs a fresh `npm run build` and verifies the `dist` render frames match the dev server byte-for-byte plus a smoke test of the built studio UI; it compares against `output/camera-phase1/manifest.json` when that file exists but does not require it.
+The production smoke test compares the built renderer with the development renderer at two reference frames. The export integration test drives the real UI, decodes and probes generated videos, and compares them with preview frames. See the [baseline guide](docs/baseline-release.md) for the release checks and development handoff.
+
+## Repository guide
+
+| Area | Responsibility |
+| --- | --- |
+| `src/studio/` | Project storage, authoring workspaces, and timeline controls |
+| `src/camera/` | Camera, layer, and atmosphere evaluation from absolute scene time |
+| `src/engine/` | PixiJS projection and rendering shared by preview and export |
+| `scripts/` | Local launcher, export worker, and browser verification |
+
+- [Camera and layer animation](docs/animation.md)
+- [Local MP4 export](docs/mp4-export.md)
+- [Baseline release and development handoff](docs/baseline-release.md)

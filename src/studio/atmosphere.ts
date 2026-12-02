@@ -2,8 +2,11 @@ import type { CameraSceneConfig } from '../camera/types.ts';
 import { sceneDuration } from '../camera/animation.ts';
 import {
   atmosphereCatalogue, atmosphereDefaults, atmosphereDescriptions, atmosphereGroupNames, atmosphereNames,
-  atmosphereGroups, atmosphereTargetLabel, type AtmosphereEffect, type AtmosphereKind,
+  atmosphereGroups, atmosphereTargetLabel, regionCompatibleKinds, supportsRegionSelector,
+  type AtmosphereEffect, type AtmosphereKind,
 } from '../camera/atmosphere.ts';
+import type { RegionGeometry } from '../camera/atmosphere-region.ts';
+import type { AtmosphereRegionSelector } from './atmosphere-region-selector.ts';
 import { bindNumberSteppers, numberFieldHtml } from './number-stepper.ts';
 
 const escape = (s: string) => s.replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]!));
@@ -23,6 +26,8 @@ const categoriesOpen = new Map<string, boolean>([['ATMOSPHERE & DEPTH', true]]);
 export function createAtmosphereWorkspace(options: {
   getScene: () => CameraSceneConfig; getSceneKey: () => string; getTime: () => number; seek: (seconds: number) => void;
   commit: (scene: CameraSceneConfig) => Promise<void>; notify: (message: string) => void;
+  /** The shared Region Selector tool; the workspace owns its panels, not its geometry. */
+  regionSelector: AtmosphereRegionSelector;
 }) {
   let preset: AtmosphereKind | '' = '', editing = '', sceneKey = '';
   const $ = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T;
@@ -68,13 +73,18 @@ export function createAtmosphereWorkspace(options: {
 
   function render() {
     const cfg = options.getScene();
-    if (sceneKey !== options.getSceneKey()) { sceneKey = options.getSceneKey(); preset = ''; editing = ''; }
+    if (sceneKey !== options.getSceneKey()) {
+      sceneKey = options.getSceneKey(); preset = ''; editing = '';
+      // Each scene keeps its own reusable selection for this session.
+      options.regionSelector.refresh();
+    }
     if (editing && !(cfg.atmosphere ?? []).some(effect => effect.id === editing)) editing = '';
 
     /* Render the four-category catalogue */
     const catHost = $('atmosphere-categories');
     if (catHost) { catHost.outerHTML = catalogueHtml(); wireCatalogue(); }
 
+    renderRegionSection();
     renderApplied(cfg);
     renderInspector(cfg);
     updateTime();
@@ -123,7 +133,141 @@ export function createAtmosphereWorkspace(options: {
     num('regionY', 'Region Y · % of frame', 0, 100, { scale: 100 }),
     num('regionWidth', 'Region width · % of frame', 2, 100, { scale: 100 }),
     num('regionHeight', 'Region height · % of frame', 2, 100, { scale: 100 }),
+    num('regionRotation', 'Region rotation · degrees', -180, 180, { step: 1 }),
   ];
+
+  /* ---- Region helpers shared by the sidebar, the inspector and the effect form ---- */
+  const percent = (value: number) => Math.round(value * 100);
+
+  function regionSummary(values: { width?: number; height?: number; rotation?: number }) {
+    const width = percent(values.width ?? 1), height = percent(values.height ?? 1);
+    const rotation = Math.round(values.rotation ?? 0);
+    return `${width}% × ${height}%${rotation ? ` · ${rotation}°` : ''}`;
+  }
+
+  /** Compact Region Selector panel between Applied Effects and the catalogue. */
+  function renderRegionSection() {
+    const toggle = $<HTMLButtonElement>('atmosphere-region-toggle');
+    const status = $('atmosphere-region-status');
+    const active = options.regionSelector.isActive();
+    if (status) status.textContent = options.regionSelector.status().text;
+    if (!toggle) return;
+    toggle.textContent = active ? 'Finish Region Selection' : 'Region Selector';
+    toggle.setAttribute('aria-pressed', String(active));
+    toggle.classList.toggle('active', active);
+    toggle.onclick = () => {
+      if (options.regionSelector.isActive()) options.regionSelector.deactivate();
+      else options.regionSelector.activate();
+      render();
+    };
+  }
+
+  /** Numeric Region Transform editor shown instead of an effect inspector while selecting. */
+  function renderRegionInspector(host: HTMLElement) {
+    const current = options.regionSelector.region();
+    const shown = current ?? { x: 0, y: 0, width: 1, height: 1, rotation: 0 };
+    /** Percent/degree values keep two decimals without losing the stored value. */
+    const value = (input: number) => Math.round(input * 100) / 100;
+    host.innerHTML = `<h3>Region Transform</h3>
+      <p class="animation-note">${current
+        ? 'Drag the region in the preview, or edit the exact values below.'
+        : 'Click and drag on the composition to create a region.'}</p>
+      <section class="parallax-settings region-transform">
+        <h4 class="parallax-settings-title">Position</h4>
+        ${numberFieldHtml('region-x', 'X · %', value(shown.x * 100), 0, 100, 'any', false)}
+        ${numberFieldHtml('region-y', 'Y · %', value(shown.y * 100), 0, 100, 'any', false)}
+        <h4 class="parallax-settings-title">Size</h4>
+        ${numberFieldHtml('region-width', 'Width · %', value(shown.width * 100), 2, 100, 'any', false)}
+        ${numberFieldHtml('region-height', 'Height · %', value(shown.height * 100), 2, 100, 'any', false)}
+        <h4 class="parallax-settings-title">Rotation</h4>
+        ${numberFieldHtml('region-rotation', 'Rotation · degrees', value(shown.rotation), -180, 180, 'any', false)}
+      </section>
+      <p class="region-status-line" id="region-inspector-status">${escape(options.regionSelector.status().text)}</p>
+      <div class="row-actions region-actions">
+        <button type="button" class="outline" id="region-done">Done</button>
+        <button type="button" id="region-new">New Region</button>
+        <button type="button" id="region-clear">Clear Selection</button>
+      </div>`;
+    bindNumberSteppers(host);
+
+    const fields: [string, keyof RegionGeometry, number][] = [
+      ['region-x', 'x', 100], ['region-y', 'y', 100],
+      ['region-width', 'width', 100], ['region-height', 'height', 100],
+      ['region-rotation', 'rotation', 1],
+    ];
+    for (const [id, field, scale] of fields) {
+      const input = document.getElementById(id) as HTMLInputElement | null;
+      if (!input) continue;
+      input.disabled = !current;
+      // Live numeric edits update the selection through the shared geometry helper.
+      input.addEventListener('input', () => {
+        const raw = input.valueAsNumber;
+        if (!Number.isFinite(raw)) return;
+        options.regionSelector.update({ [field]: raw / scale } as Partial<RegionGeometry>);
+      });
+    }
+
+    $('region-done').onclick = () => { options.regionSelector.deactivate(); render(); };
+    $('region-new').onclick = () => options.regionSelector.newRegion();
+    $('region-clear').onclick = () => {
+      options.regionSelector.clear();
+      options.notify('Region selection cleared.');
+      render();
+    };
+  }
+
+  /**
+   * Refresh the Region Selector readouts after a drag or a numeric edit.
+   * Deliberately does not re-render the inspector, so unsaved effect values and
+   * the field the user is typing into are preserved.
+   */
+  function syncRegionUi() {
+    const status = options.regionSelector.status();
+    const sidebar = $('atmosphere-region-status');
+    if (sidebar) sidebar.textContent = status.text;
+    const inline = $('region-inspector-status');
+    if (inline) inline.textContent = status.text;
+    const current = options.regionSelector.region();
+    const write = (id: string, value: number) => {
+      const input = document.getElementById(id) as HTMLInputElement | null;
+      if (!input || document.activeElement === input) return;
+      input.disabled = !current;
+      input.value = current ? String(Math.round(value * 100) / 100) : input.value;
+    };
+    if (current) {
+      write('region-x', current.x * 100);
+      write('region-y', current.y * 100);
+      write('region-width', current.width * 100);
+      write('region-height', current.height * 100);
+      write('region-rotation', current.rotation);
+    }
+    const importButton = $<HTMLButtonElement>('atmos-use-region');
+    if (importButton) importButton.disabled = !status.selected;
+    const hint = $('atmos-region-hint');
+    if (hint) hint.hidden = status.selected;
+  }
+
+  /** Copy the reusable selection into the current effect draft (never saves). */
+  function importSelectedRegion() {
+    const selected = options.regionSelector.region();
+    if (!selected) { options.notify('Select a region first.'); return; }
+    const writes: [string, number][] = [
+      ['atmos-regionX', selected.x * 100],
+      ['atmos-regionY', selected.y * 100],
+      ['atmos-regionWidth', selected.width * 100],
+      ['atmos-regionHeight', selected.height * 100],
+      ['atmos-regionRotation', selected.rotation],
+    ];
+    for (const [id, value] of writes) {
+      // Fields inside collapsed Advanced settings are still in the DOM, so the import
+      // reaches them without expanding or re-rendering anything.
+      const input = document.getElementById(id) as HTMLInputElement | null;
+      if (input) input.value = String(Math.round(value * 100) / 100);
+    }
+    const summary = $('atmos-region-summary');
+    if (summary) summary.textContent = `Current effect region · ${regionSummary(selected)}`;
+    options.notify('Region copied to this effect. Add or update the effect to save it.');
+  }
 
   /* ---- Basic/Advanced field split per effect ---- */
   function basicSpecs(kind: AtmosphereKind, e: AtmosphereEffect): FieldSpec[] {
@@ -283,6 +427,8 @@ export function createAtmosphereWorkspace(options: {
         num('lifetime', 'Particle Lifetime · seconds', .5, 60),
         num('pulse', 'Pulse Period · seconds', .2, 20, { step: .1 }),
         num('depthSpread', 'Depth Spread · %', 0, 100, { scale: 100 }),
+        num('oscillation', 'Sideways Sway · %', 0, 100, { scale: 100 }),
+        ...region(),
       ];
       case 'rain': return [
         num('angle', 'Slant Angle · degrees', -60, 60),
@@ -340,6 +486,11 @@ export function createAtmosphereWorkspace(options: {
     if (!host) return;
     bindNumberSteppers(host);
     const duration = sceneDuration(cfg);
+    if (options.regionSelector.isActive()) {
+      // While the tool is active the inspector edits the reusable selection instead.
+      renderRegionInspector(host);
+      return;
+    }
     if (!preset) {
       host.innerHTML = '<h3>Atmosphere and visual effects</h3><p class="animation-note">Environmental treatments are evaluated from absolute scene time and rendered by the shared preview. Choose an effect above to add it.</p>';
       return;
@@ -376,6 +527,29 @@ export function createAtmosphereWorkspace(options: {
         ${cfg.layers.map(layer => `<option value="${escape(layer.id)}" ${base.textureLayerId === layer.id ? 'selected' : ''}>${escape(layer.name)}</option>`).join('')}
       </select></label>` : '';
 
+    /* ---- Region placement (only for effects with real rectangular geometry) ---- */
+    const selection = options.regionSelector.status();
+    const regionPlacement = supportsRegionSelector(kind) ? `
+      ${subsectionLabel('Region placement')}
+      <p class="parallax-compat-note">Select a region in the Atmosphere sidebar, then use it here to set this effect's placement.</p>
+      <p class="region-summary" id="atmos-region-summary">Current effect region · ${regionSummary(base)}</p>
+      <button type="button" class="outline region-import" id="atmos-use-region" ${selection.selected ? '' : 'disabled'}>Use Selected Region</button>
+      <p class="parallax-empty region-import-hint" id="atmos-region-hint" ${selection.selected ? 'hidden' : ''}>Select a region first.</p>` : '';
+
+    /* ---- Rendering position (region effects only; never changes artwork order) ---- */
+    const renderPosition = base.renderPosition === 'background' || base.renderPosition === 'behindLayer'
+      ? base.renderPosition : 'foreground';
+    const renderingPosition = supportsRegionSelector(kind) ? `
+      ${subsectionLabel('Rendering position')}
+      <label class="field">Position<select id="atmos-render-position">
+        <option value="foreground" ${renderPosition === 'foreground' ? 'selected' : ''}>Foreground overlay</option>
+        <option value="background" ${renderPosition === 'background' ? 'selected' : ''}>Background</option>
+        <option value="behindLayer" ${renderPosition === 'behindLayer' ? 'selected' : ''}>Behind an artwork layer</option>
+      </select></label>
+      <label class="field region-behind-field" id="atmos-render-behind-field" ${renderPosition === 'behindLayer' ? '' : 'hidden'}>Draw behind<select id="atmos-render-behind">
+        ${cfg.layers.map(layer => `<option value="${escape(layer.id)}" ${base.renderBehindLayerId === layer.id ? 'selected' : ''}>${escape(layer.name)}</option>`).join('') || '<option value="">No artwork layers</option>'}
+      </select></label>` : '';
+
     /* ---- Scope help text ---- */
     const targetHelp = layerRequired.includes(kind)
       ? 'This effect requires at least one layer.'
@@ -402,11 +576,23 @@ export function createAtmosphereWorkspace(options: {
     /* ---- Build the full inspector ---- */
     host.innerHTML = `<h3>${escape(atmosphereNames[kind])}</h3><p class="animation-note">${escape(atmosphereDescriptions[kind])}</p>
       <form id="atmosphere-form">
-        ${basicSection(`${target}${layerPicker}${basicFieldsHtml}${timing}`)}
-        ${advancedList.length ? advancedSection(`${advancedFieldsHtml}<p class="parallax-compat-note">${escape(scopeHelp)}</p>`) : ''}
+        ${basicSection(`${regionPlacement}${target}${layerPicker}${basicFieldsHtml}${timing}`)}
+        ${advancedList.length ? advancedSection(`${advancedFieldsHtml}${renderingPosition}<p class="parallax-compat-note">${escape(scopeHelp)}</p>`) : ''}
         <p class="animation-note">${escape(targetHelp)}</p>
         ${actions}
       </form>`;
+
+    if (supportsRegionSelector(kind)) {
+      const useRegion = $<HTMLButtonElement>('atmos-use-region');
+      if (useRegion) useRegion.onclick = () => importSelectedRegion();
+      const positionSelect = document.getElementById('atmos-render-position') as HTMLSelectElement | null;
+      const behindField = $('atmos-render-behind-field');
+      if (positionSelect && behindField) {
+        const syncBehind = () => { behindField.hidden = positionSelect.value !== 'behindLayer'; };
+        positionSelect.addEventListener('change', syncBehind);
+        syncBehind();
+      }
+    }
 
     if (existing) {
       $('atmosphere-cancel').onclick = () => { editing = ''; render(); };
@@ -456,6 +642,20 @@ export function createAtmosphereWorkspace(options: {
           else if (spec.type === 'select') (built as unknown as Record<string, unknown>)[spec.key] = spec.numeric ? Number((element as HTMLSelectElement).value) : (element as HTMLSelectElement).value;
           else (built as unknown as Record<string, unknown>)[spec.key] = (element as HTMLInputElement).value;
         }
+        if (supportsRegionSelector(kind)) {
+          // Rendering position is read from the explicit controls, never inferred.
+          const position = (document.getElementById('atmos-render-position') as HTMLSelectElement | null)?.value;
+          built.renderPosition = position === 'background' || position === 'behindLayer' ? position : 'foreground';
+          const behind = (document.getElementById('atmos-render-behind') as HTMLSelectElement | null)?.value;
+          if (built.renderPosition === 'behindLayer') {
+            if (behind) built.renderBehindLayerId = behind;
+            else {
+              // No valid artwork layer: fall back to the foreground overlay.
+              built.renderPosition = 'foreground';
+              delete built.renderBehindLayerId;
+            }
+          } else delete built.renderBehindLayerId;
+        }
         const next = structuredClone(cfg);
         next.atmosphere = existing
           ? (next.atmosphere ?? []).map(effect => effect.id === existing.id ? built : effect)
@@ -495,5 +695,10 @@ export function createAtmosphereWorkspace(options: {
     preset = effect.kind; editing = effect.id; render();
   }
 
-  return { render, updateTime, open };
+  return {
+    render, updateTime, open,
+    /** Called by the Region Selector whenever the reusable selection changes. */
+    syncRegion: syncRegionUi,
+    regionCompatible: regionCompatibleKinds,
+  };
 }

@@ -1,7 +1,12 @@
-import { Container, Sprite, Texture } from 'pixi.js';
-import type { AtmosphereOverlay, AtmosphereParticle, AtmosphereState } from '../camera/atmosphere.ts';
+import { Container, Graphics, Sprite, Texture } from 'pixi.js';
+import type {
+  AtmosphereOverlay, AtmosphereOverlayRegion, AtmosphereParticle, AtmosphereState,
+} from '../camera/atmosphere.ts';
 import type { CameraSceneConfig } from '../camera/types.ts';
 import { resolvedDepth } from '../camera/layer-effects.ts';
+
+/** An artwork layer's renderer container, in final render order. */
+export interface AtmosphereLayerGroup { id: string; container: Container }
 
 export interface AtmosphereViewOptions {
   /** The layer container; fog bands are inserted between artwork planes. */
@@ -10,11 +15,17 @@ export interface AtmosphereViewOptions {
   overlay: Container;
   /** Resolve a layer texture for leaves; returns undefined to fall back to a dot. */
   textureFor: (layerId?: string) => Texture | undefined;
+  /**
+   * The renderer's real artwork containers. Region effects use this to resolve
+   * `behindLayer` and `background` positions without touching artwork order.
+   */
+  layerGroups?: () => AtmosphereLayerGroup[];
 }
 
 type ParticleVariant = 'dust' | 'leaves' | 'rain' | 'snow' | 'fireflies' | 'mist';
+type TextureName = 'dot' | 'puff' | 'streak' | 'ring' | 'ray';
 
-const textureCache = new WeakMap<AtmosphereViewOptions, Record<'dot' | 'puff' | 'streak' | 'ring' | 'ray', Texture>>();
+const textureCache = new WeakMap<AtmosphereViewOptions, Record<TextureName, Texture>>();
 
 function makeTexture(width: number, height: number, draw: (context: CanvasRenderingContext2D) => void): Texture {
   const canvas = document.createElement('canvas');
@@ -25,7 +36,7 @@ function makeTexture(width: number, height: number, draw: (context: CanvasRender
   return Texture.from(canvas);
 }
 
-function buildTextures(): Record<'dot' | 'puff' | 'streak' | 'ring' | 'ray', Texture> {
+function buildTextures(): Record<TextureName, Texture> {
   const dot = makeTexture(64, 64, context => {
     const gradient = context.createRadialGradient(32, 32, 0, 32, 32, 32);
     gradient.addColorStop(0, 'rgba(255,255,255,1)');
@@ -96,6 +107,30 @@ function fit(pool: Sprite[], count: number, parent: Container): Sprite[] {
 }
 
 /**
+ * Sprite pool for one overlay body (particles or ripples) inside one effect.
+ * `glow` keeps the firefly halo pool separate from the particle cores.
+ */
+interface OverlayPool { container: Container; sprite: Sprite[]; glow: Sprite[] }
+
+/**
+ * One independently routable container per Atmosphere effect.
+ *
+ * Each effect owns its container, its rotated-rectangle mask and its sprite
+ * pools, so two region effects can sit at different stack positions while the
+ * artwork order, Depth Planes and layer transforms stay untouched.
+ */
+interface EffectSlot {
+  container: Container;
+  mask: Graphics;
+  maskKey: string;
+  pools: Map<string, OverlayPool>;
+  used: boolean;
+  idleFrames: number;
+}
+
+const rad = (degrees: number) => degrees * Math.PI / 180;
+
+/**
  * Draws evaluated atmosphere overlays with pooled, bounded sprites. Nothing is
  * animated here: every value comes from the AtmosphereState snapshot, so the
  * preview and deterministic frame export share exactly the same pixels.
@@ -105,22 +140,51 @@ export function createAtmosphereView(options: AtmosphereViewOptions) {
   textureCache.set(options, textures);
   const fogContainer = new Container();
   const raysContainer = new Container();
-  const particlesContainer = new Container();
-  const ripplesContainer = new Container();
   fogContainer.label = 'atmosphere-fog';
   raysContainer.label = 'atmosphere-rays';
-  particlesContainer.label = 'atmosphere-particles';
-  ripplesContainer.label = 'atmosphere-ripples';
   options.world.addChild(fogContainer);
-  options.overlay.addChild(raysContainer, particlesContainer, ripplesContainer);
+  options.overlay.addChild(raysContainer);
 
-  const pools = {
-    fog: [] as Sprite[], rays: [] as Sprite[], dust: [] as Sprite[], leaves: [] as Sprite[],
-    rain: [] as Sprite[], snow: [] as Sprite[], fireflies: [] as Sprite[], glow: [] as Sprite[],
-    mist: [] as Sprite[], ripples: [] as Sprite[],
+  const fogPool: Sprite[] = [];
+  const rayPool: Sprite[] = [];
+  const slots = new Map<string, EffectSlot>();
+
+  function slotFor(effectId: string): EffectSlot {
+    let slot = slots.get(effectId);
+    if (!slot) {
+      const container = new Container();
+      container.label = `atmosphere-effect-${effectId}`;
+      const mask = new Graphics();
+      mask.label = `atmosphere-mask-${effectId}`;
+      slot = { container, mask, maskKey: '', pools: new Map(), used: false, idleFrames: 0 };
+      slots.set(effectId, slot);
+    }
+    return slot;
+  }
+
+  function poolFor(slot: EffectSlot, key: string): OverlayPool {
+    let pool = slot.pools.get(key);
+    if (!pool) {
+      const container = new Container();
+      container.label = `atmosphere-${key}`;
+      slot.container.addChild(container);
+      pool = { container, sprite: [], glow: [] };
+      slot.pools.set(key, pool);
+    }
+    return pool;
+  }
+
+  const hideAll = () => {
+    fogPool.forEach(sprite => { sprite.visible = false; });
+    rayPool.forEach(sprite => { sprite.visible = false; });
+    for (const slot of slots.values()) {
+      slot.used = false;
+      for (const pool of slot.pools.values()) {
+        pool.sprite.forEach(sprite => { sprite.visible = false; });
+        pool.glow.forEach(sprite => { sprite.visible = false; });
+      }
+    }
   };
-
-  const hideAll = () => Object.values(pools).forEach(pool => pool.forEach(sprite => { sprite.visible = false; }));
 
   function fogBounds(config: CameraSceneConfig) {
     // Physical fog sits between the far background and the midground. Effective
@@ -128,15 +192,20 @@ export function createAtmosphereView(options: AtmosphereViewOptions) {
     // it never reorders the artwork stack itself.
     const target = config.layers.findIndex(layer => resolvedDepth(config, layer.id) >= .3);
     const index = target < 0 ? 0 : target;
-    if (fogContainer.parent !== options.world || options.world.getChildIndex(fogContainer) !== index) {
-      options.world.addChildAt(fogContainer, Math.max(0, Math.min(index, options.world.children.length - 1)));
+    const groups = options.layerGroups?.() ?? [];
+    // Resolve the index through the real container, because region effects may
+    // also live inside `world` (background / behind-layer positions).
+    const anchor = groups[index]?.container.parent === options.world ? groups[index]!.container : undefined;
+    const childIndex = anchor ? options.world.getChildIndex(anchor) : 0;
+    if (fogContainer.parent !== options.world || options.world.getChildIndex(fogContainer) !== childIndex) {
+      options.world.addChildAt(fogContainer, Math.max(0, Math.min(childIndex, options.world.children.length - 1)));
     }
   }
 
   function drawFog(overlay: Extract<AtmosphereOverlay, { type: 'fog' }>, config: CameraSceneConfig) {
-    const sprites = fit(pools.fog, overlay.bands.length, fogContainer);
+    const sprites = fit(fogPool, overlay.bands.length, fogContainer);
     overlay.bands.forEach((band, index) => {
-      const sprite = sprites[index];
+      const sprite = sprites[index]!;
       sprite.texture = textures.puff;
       sprite.tint = parseInt(overlay.color.slice(1), 16);
       sprite.position.set(config.width / 2 + band.x + band.drift, band.y);
@@ -149,9 +218,9 @@ export function createAtmosphereView(options: AtmosphereViewOptions) {
   }
 
   function drawRays(overlay: Extract<AtmosphereOverlay, { type: 'rays' }>) {
-    const sprites = fit(pools.rays, overlay.rays.length, raysContainer);
+    const sprites = fit(rayPool, overlay.rays.length, raysContainer);
     overlay.rays.forEach((ray, index) => {
-      const sprite = sprites[index];
+      const sprite = sprites[index]!;
       sprite.texture = textures.ray;
       sprite.tint = parseInt(overlay.color.slice(1), 16);
       sprite.position.set(ray.x, ray.y);
@@ -166,36 +235,34 @@ export function createAtmosphereView(options: AtmosphereViewOptions) {
   function particleTexture(variant: ParticleVariant, overlay: Extract<AtmosphereOverlay, { type: 'particles' }>) {
     if (variant === 'rain') return textures.streak;
     if (variant === 'leaves') return options.textureFor(overlay.textureLayerId) ?? textures.dot;
-    if (variant === 'mist' || variant === 'snow') return textures.dot;
     return textures.dot;
   }
 
-  function drawParticles(overlay: Extract<AtmosphereOverlay, { type: 'particles' }>) {
+  function drawParticles(overlay: Extract<AtmosphereOverlay, { type: 'particles' }>, pool: OverlayPool) {
     const variant = overlay.variant as ParticleVariant;
     const source = particleTexture(variant, overlay);
-    const pool = pools[variant];
-    const sprites = fit(pool, overlay.particles.length, particlesContainer);
+    const sprites = fit(pool.sprite, overlay.particles.length, pool.container);
     const tint = parseInt(overlay.color.slice(1), 16);
     overlay.particles.forEach((particle: AtmosphereParticle, index) => {
-      const sprite = sprites[index];
+      const sprite = sprites[index]!;
       sprite.texture = source;
       sprite.tint = tint;
       sprite.position.set(particle.x, particle.y);
       sprite.rotation = particle.rotation * Math.PI / 180;
       if (variant === 'rain') {
         sprite.scale.set(Math.max(.2, (particle.width ?? 1.4) / 12), Math.max(1, particle.size) / textures.streak.height * 1.4);
-        sprite.alpha = Math.min(1, particle.opacity);
       } else {
         sprite.scale.set(Math.max(1, particle.size) / source.width);
-        sprite.alpha = Math.min(1, particle.opacity);
       }
+      sprite.alpha = Math.min(1, particle.opacity);
       sprite.blendMode = variant === 'fireflies' ? 'add' : 'normal';
       sprite.visible = particle.opacity > .002;
     });
     if (variant === 'fireflies') {
-      const glowSprites = fit(pools.glow, overlay.particles.length, particlesContainer);
+      // The halo is clipped by the same mask as the cores, so no glow escapes the region.
+      const glowSprites = fit(pool.glow, overlay.particles.length, pool.container);
       overlay.particles.forEach((particle, index) => {
-        const sprite = glowSprites[index];
+        const sprite = glowSprites[index]!;
         sprite.texture = textures.dot;
         sprite.tint = tint;
         sprite.position.set(particle.x, particle.y);
@@ -208,15 +275,15 @@ export function createAtmosphereView(options: AtmosphereViewOptions) {
     }
   }
 
-  function drawRipples(overlay: Extract<AtmosphereOverlay, { type: 'ripples' }>) {
-    const sprites = fit(pools.ripples, overlay.rings.length, ripplesContainer);
+  function drawRipples(overlay: Extract<AtmosphereOverlay, { type: 'ripples' }>, pool: OverlayPool) {
+    const sprites = fit(pool.sprite, overlay.rings.length, pool.container);
     const tint = parseInt(overlay.color.slice(1), 16);
     overlay.rings.forEach((ring, index) => {
-      const sprite = sprites[index];
+      const sprite = sprites[index]!;
       sprite.texture = textures.ring;
       sprite.tint = tint;
       sprite.position.set(ring.x, ring.y);
-      sprite.rotation = 0;
+      sprite.rotation = rad(ring.rotation ?? 0);
       sprite.scale.set(Math.max(2, ring.radius * 2) / textures.ring.width);
       sprite.alpha = Math.min(.8, ring.alpha);
       sprite.blendMode = 'add';
@@ -224,28 +291,119 @@ export function createAtmosphereView(options: AtmosphereViewOptions) {
     });
   }
 
+  /** Route an effect container into the foreground, background or behind a layer. */
+  function route(slot: EffectSlot, overlay: AtmosphereOverlay, cursor: Map<string, number>, anchors: Map<string, number>) {
+    const groups = options.layerGroups?.() ?? [];
+    const place = (parent: Container, key: string, anchorIndex: number) => {
+      const base = anchors.get(key) ?? anchorIndex;
+      anchors.set(key, base);
+      const next = cursor.get(key) ?? 0;
+      cursor.set(key, next + 1);
+      const index = Math.max(0, Math.min(base + next, parent.children.length));
+      if (slot.container.parent !== parent || parent.getChildIndex(slot.container) !== index) {
+        parent.addChildAt(slot.container, index);
+      }
+    };
+    if (overlay.renderPosition === 'background') {
+      place(options.world, 'background', 0);
+      return;
+    }
+    if (overlay.renderPosition === 'behindLayer') {
+      const target = groups.find(group => group.id === overlay.renderBehindLayerId);
+      if (target && target.container.parent === options.world) {
+        place(options.world, `behind:${target.id}`, options.world.getChildIndex(target.container));
+        return;
+      }
+    }
+    // Foreground overlay (the default) uses the existing above-artwork container.
+    place(options.overlay, 'foreground', options.overlay.children.length);
+  }
+
+  /** Clip an effect container to its exact rotated rectangle. */
+  function applyMask(slot: EffectSlot, region?: AtmosphereOverlayRegion) {
+    if (!region) {
+      if (slot.container.mask) slot.container.mask = null;
+      slot.maskKey = '';
+      return;
+    }
+    const key = `${region.cx.toFixed(3)}|${region.cy.toFixed(3)}|${region.halfWidth.toFixed(3)}|${region.halfHeight.toFixed(3)}|${region.rotation.toFixed(3)}`;
+    if (key !== slot.maskKey) {
+      const angle = rad(region.rotation), cos = Math.cos(angle), sin = Math.sin(angle);
+      const corner = (sx: number, sy: number) => {
+        const x = sx * region.halfWidth, y = sy * region.halfHeight;
+        return [region.cx + x * cos - y * sin, region.cy + x * sin + y * cos];
+      };
+      const points = [
+        ...corner(-1, -1), ...corner(1, -1), ...corner(1, 1), ...corner(-1, 1),
+      ];
+      slot.mask.clear();
+      slot.mask.poly(points).fill({ color: 0xffffff, alpha: 1 });
+      slot.maskKey = key;
+    }
+    if (slot.container.mask !== slot.mask) {
+      // The mask has to be in the display list; it is excluded from drawing while active.
+      if (slot.mask.parent !== slot.container) slot.container.addChild(slot.mask);
+      slot.container.mask = slot.mask;
+    }
+  }
+
+  let currentConfig: CameraSceneConfig = { width: 1, height: 1, layers: [] } as unknown as CameraSceneConfig;
+
   function update(state: AtmosphereState) {
     hideAll();
     fogContainer.visible = false;
     let hasFog = false;
+    const cursor = new Map<string, number>();
+    const anchors = new Map<string, number>();
+
     for (const overlay of state.overlays) {
-      if (overlay.type === 'fog') { hasFog = true; drawFog(overlay, currentConfig); }
-      else if (overlay.type === 'rays') drawRays(overlay);
-      else if (overlay.type === 'particles') drawParticles(overlay);
-      else if (overlay.type === 'ripples') drawRipples(overlay);
+      if (overlay.type === 'fog') { hasFog = true; drawFog(overlay, currentConfig); continue; }
+      if (overlay.type === 'rays') { drawRays(overlay); continue; }
+      // Only region overlays (particles and ripples) are per-effect routable.
+      if (!overlay.effectId) continue;
+      const slot = slotFor(overlay.effectId);
+      slot.used = true;
+      slot.idleFrames = 0;
+      route(slot, overlay, cursor, anchors);
+      applyMask(slot, overlay.region);
+      if (overlay.type === 'particles') {
+        drawParticles(overlay, poolFor(slot, `particles:${overlay.variant}`));
+      } else if (overlay.type === 'ripples') {
+        drawRipples(overlay, poolFor(slot, 'ripples'));
+      }
     }
+
+    // Bounded pooling: effects that stop producing overlays are hidden at once and
+    // released after a few idle frames so masks and sprites never accumulate.
+    for (const [effectId, slot] of slots) {
+      if (slot.used) continue;
+      slot.idleFrames++;
+      slot.container.visible = false;
+      if (slot.idleFrames === 1 && slot.container.mask) slot.container.mask = null;
+      if (slot.idleFrames < 8) continue;
+      slots.delete(effectId);
+      releaseSlot(slot);
+    }
+    for (const slot of slots.values()) slot.container.visible = slot.used;
     fogContainer.visible = hasFog;
   }
 
-  let currentConfig: CameraSceneConfig = { width: 1, height: 1, layers: [] } as unknown as CameraSceneConfig;
+  function releaseSlot(slot: EffectSlot) {
+    for (const pool of slot.pools.values()) pool.sprite.forEach(sprite => sprite.destroy());
+    slot.pools.clear();
+    slot.container.mask = null;
+    slot.mask.destroy();
+    slot.container.destroy({ children: true });
+  }
+
   function configure(config: CameraSceneConfig) { currentConfig = config; }
 
   function destroy() {
     fogContainer.destroy({ children: true });
     raysContainer.destroy({ children: true });
-    particlesContainer.destroy({ children: true });
-    ripplesContainer.destroy({ children: true });
-    Object.values(pools).forEach(pool => pool.forEach(sprite => sprite.destroy()));
+    fogPool.forEach(sprite => sprite.destroy());
+    rayPool.forEach(sprite => sprite.destroy());
+    for (const [effectId, slot] of slots) { slots.delete(effectId); releaseSlot(slot); }
     Object.values(textures).forEach(texture => texture.destroy(true));
     textureCache.delete(options);
   }

@@ -16,16 +16,24 @@ export async function readInput(filename) {
   const config = validateScene(input.config ?? input);
   return { config, intensity: clamp(finite(input.intensity ?? 1, 'intensity'), 0, 1) };
 }
+export async function configureCamera(runtime, input) {
+  const page = await runtime.browser.newPage({ viewport: { width: input.config.width, height: input.config.height } });
+  const errors = [];
+  const setupFailure = new Promise((_, reject) => page.once('pageerror', reject));
+  page.on('pageerror', error => errors.push(error.message));
+  try {
+    await Promise.race([setupFailure, (async () => {
+      await page.addInitScript(input => { window.__CAMERA_INPUT__ = input; }, input);
+      await page.goto(runtime.url + '/?render=1');
+      await page.waitForFunction(() => window.cameraStudio?.ready, null, { timeout: 60000 });
+    })()]);
+    return { page, errors };
+  } catch (error) { await page.close().catch(() => {}); throw error; }
+}
 export async function launchCamera(input) {
   const runtime = await launch();
   try {
-    const page = await runtime.browser.newPage({ viewport: { width: input.config.width, height: input.config.height } });
-    const errors = [];
-    page.on('pageerror', error => errors.push(error.message));
-    await page.addInitScript(input => { window.__CAMERA_INPUT__ = input; }, input);
-    await page.goto(runtime.url + '/?render=1');
-    await page.waitForFunction(() => window.cameraStudio?.ready, null, { timeout: 60000 });
-    return { ...runtime, page, errors };
+    return { ...runtime, ...(await configureCamera(runtime, input)) };
   } catch (error) { await runtime.close(); throw error; }
 }
 export const outputPath = path => resolve(projectRoot, path);

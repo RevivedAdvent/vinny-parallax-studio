@@ -7,7 +7,6 @@ export interface MenuItem {
   shortcut?: string;
   danger?: boolean;
   disabled?: boolean;
-  checked?: boolean;
   /** Renders a non-interactive heading. */
   heading?: boolean;
   /** Renders a separator line. */
@@ -57,6 +56,23 @@ export function showMenu(anchor: { x: number; y: number } | HTMLElement, items: 
       menu.append(heading);
       continue;
     }
+    if (item.children?.length) {
+      const heading = document.createElement('div');
+      heading.className = 'context-menu-heading';
+      heading.textContent = item.label ?? '';
+      heading.setAttribute('aria-hidden', 'true');
+      const group = document.createElement('div');
+      group.className = 'context-menu-group';
+      group.setAttribute('role', 'group');
+      if (item.label) group.setAttribute('aria-label', item.label);
+      for (const child of item.children) group.append(makeButton(child));
+      menu.append(heading, group);
+      continue;
+    }
+    menu.append(makeButton(item));
+  }
+
+  function makeButton(item: MenuItem) {
     const button = document.createElement('button');
     button.type = 'button';
     button.className = 'context-menu-item' + (item.danger ? ' danger' : '');
@@ -64,27 +80,9 @@ export function showMenu(anchor: { x: number; y: number } | HTMLElement, items: 
     button.tabIndex = -1;
     if (item.id) button.dataset.menu = item.id;
     button.disabled = item.disabled === true;
-    if (item.checked) button.setAttribute('aria-checked', 'true');
     button.innerHTML = `<span class="menu-icon">${item.icon ? icons[item.icon] : ''}</span><span class="menu-label">${escapeHtml(item.label ?? '')}</span>${item.shortcut ? `<kbd>${escapeHtml(item.shortcut)}</kbd>` : ''}`;
     if (item.run) button.onclick = () => { closeMenu(true); item.run!(); };
-    if (item.children?.length) {
-      const group = document.createElement('div');
-      group.className = 'context-menu-group';
-      for (const child of item.children) {
-        const childButton = document.createElement('button');
-        childButton.type = 'button';
-        childButton.className = 'context-menu-item';
-        childButton.setAttribute('role', 'menuitem');
-        childButton.tabIndex = -1;
-        childButton.disabled = child.disabled === true;
-        childButton.innerHTML = `<span class="menu-icon">${child.icon ? icons[child.icon] : ''}</span><span class="menu-label">${escapeHtml(child.label ?? '')}</span>`;
-        if (child.run) childButton.onclick = () => { closeMenu(true); child.run!(); };
-        group.append(childButton);
-      }
-      menu.append(button, group);
-      continue;
-    }
-    menu.append(button);
+    return button;
   }
   document.body.append(menu);
   openMenu = menu;
@@ -95,7 +93,10 @@ export function showMenu(anchor: { x: number; y: number } | HTMLElement, items: 
   const size = menu.getBoundingClientRect();
   let left = rect.left, top = rect.bottom + 4;
   if (left + size.width > window.innerWidth - 8) left = Math.max(8, window.innerWidth - size.width - 8);
-  if (top + size.height > window.innerHeight - 8) top = Math.max(8, rect.top - size.height - 4);
+  if (top + size.height > window.innerHeight - 8) {
+    const above = rect.top - size.height - 4;
+    top = above >= 8 ? above : Math.max(8, window.innerHeight - size.height - 8);
+  }
   menu.style.left = `${Math.round(left)}px`;
   menu.style.top = `${Math.round(top)}px`;
   const menuItems = [...menu.querySelectorAll<HTMLButtonElement>('button:not([disabled])')];
@@ -118,7 +119,7 @@ export function showMenu(anchor: { x: number; y: number } | HTMLElement, items: 
       }
       return;
     }
-    if (event instanceof PointerEvent && menu.contains(event.target as Node)) return;
+    if ((event instanceof PointerEvent || event.type === 'scroll') && event.target instanceof Node && menu.contains(event.target)) return;
     closeMenu();
   };
   document.addEventListener('pointerdown', dismiss, true);

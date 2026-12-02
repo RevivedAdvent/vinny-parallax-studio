@@ -3,6 +3,9 @@
   "version": "1.0.0",
   "private": true,
   "type": "module",
+  "engines": {
+    "node": ">=22.18.0"
+  },
   "scripts": {
     "dev": "node scripts/dev-studio.mjs",
     "dev:web": "vite --host 127.0.0.1",
@@ -14,6 +17,8 @@
     "test:camera-browser": "node scripts/check-camera-browser.mjs",
     "test:production": "node scripts/check-camera-production.mjs",
     "test:browser": "node scripts/check-studio-browser.mjs",
+    "test:project-recovery": "node scripts/check-project-recovery-browser.mjs",
+    "test:ui-polish": "node scripts/check-ui-polish-browser.mjs",
     "test:export-service": "node --test tests/export-service.test.mjs",
     "test:export-ui": "node scripts/check-export-ui.mjs",
     "test:export": "node scripts/check-master-export.mjs",
@@ -21,11 +26,10 @@
     "test:export-e2e": "node scripts/check-export-e2e.mjs",
     "normalize:layers": "python3 scripts/normalize-layers.py",
     "render:frames": "node scripts/render-frames.mjs",
-    "lab:basic": "node 'Legacy Code/Extras/camera-lab/render-camera-lab-basic.mjs'",
-    "lab:basic-encode": "node 'Legacy Code/Extras/camera-lab/export-camera-lab-basic.mjs'",
     "export:video": "node scripts/export-video.mjs",
     "test:animation": "node --test tests/animation.test.mjs",
     "test:camera-moves-browser": "node scripts/check-camera-moves-browser.mjs",
+    "test:spatial-moves-browser": "node scripts/check-spatial-moves-browser.mjs",
     "test:camera-virtual-browser": "node scripts/check-camera-virtual-browser.mjs",
     "test:camera-advanced-browser": "node scripts/check-camera-advanced-browser.mjs",
     "test:parallax-browser": "node scripts/check-parallax-browser.mjs",
@@ -36,7 +40,7 @@
     "test:animation-export-ui": "node scripts/check-animation-export-ui.mjs",
     "test:real-project": "node scripts/check-real-project-export.mjs",
     "test:parallax-environmental-browser": "node scripts/check-parallax-environmental-browser.mjs",
-    "test:atmosphere": "node --test tests/atmosphere.test.mjs",
+    "test:atmosphere": "node --test tests/atmosphere.test.mjs tests/atmosphere-region.test.mjs",
     "test:atmosphere-browser": "node scripts/check-atmosphere-browser.mjs",
     "test:arrange-browser": "node scripts/check-arrange-browser.mjs"
   },
