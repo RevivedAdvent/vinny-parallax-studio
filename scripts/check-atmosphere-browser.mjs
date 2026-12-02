@@ -340,6 +340,17 @@ try {
   const selectedRegion = () => studio.evaluate(() => window.cameraStudio.regionSelector.region());
   const openCatalogue = () => studio.evaluate(() => document.querySelectorAll('.atmosphere-category').forEach(details => { details.open = true; }));
   const overlayHidden = () => studio.evaluate(() => window.cameraStudio.regionSelector.isActive() === false);
+  async function paintedBounds(selector) {
+    // The overlay replaces the SVG handles in an animation frame. Read the
+    // current node and its bounds together after the scheduled redraw.
+    const bounds = await studio.evaluate(selector => new Promise(resolve => {
+      requestAnimationFrame(() => requestAnimationFrame(() => {
+        resolve(document.querySelector(selector)?.getBoundingClientRect().toJSON());
+      }));
+    }), selector);
+    assert.ok(bounds?.width > 0 && bounds.height > 0, `Region overlay control is visible: ${selector}`);
+    return bounds;
+  }
 
   // The guide must never be part of the rendered frame or an export capture.
   const beforeOverlay = await studio.evaluate(() => window.cameraStudio.capture().png);
@@ -351,7 +362,7 @@ try {
   assert.equal(beforeOverlay, afterOverlay, 'the selection guide is not drawn into the engine canvas');
 
   // Draw a region by dragging over the composition.
-  const box = await studio.locator('#atmosphere-region-overlay').boundingBox();
+  const box = await paintedBounds('#atmosphere-region-overlay');
   const drag = async (x0, y0, x1, y1) => {
     await studio.mouse.move(x0, y0); await studio.mouse.down();
     await studio.mouse.move(x1, y1, { steps: 6 }); await studio.mouse.up();
@@ -380,24 +391,19 @@ try {
   assert.ok(Math.abs(moved.width - rotated.width) < 1e-6 && Math.abs(moved.rotation - rotated.rotation) < 1e-6, 'moving preserves size and rotation');
   assert.ok(moved.x > rotated.x, 'dragging inside the region moves it');
   // Resize from the real rotated corner handle, not from a fixed frame position.
-  const corner = await studio.locator('.region-handle[data-handle="2"]').boundingBox();
+  const corner = await paintedBounds('.region-handle[data-handle="2"]');
   await drag(corner.x + corner.width / 2, corner.y + corner.height / 2,
     corner.x + corner.width / 2 + 90, corner.y + corner.height / 2 + 40);
   const resized = await selectedRegion();
 
   // Every one of the eight handles resizes its own edge and nothing else.
-  // Wait for the overlay to repaint before measuring a handle's position.
-  const settle = () => studio.evaluate(() => new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done))));
-  const resetRegion = async () => {
-    await studio.evaluate(() => window.cameraStudio.regionSelector.setRegion({ x: .3, y: .3, width: .35, height: .35, rotation: 0 }));
-    await settle();
-  };
+  const resetRegion = () => studio.evaluate(() => window.cameraStudio.regionSelector.setRegion({ x: .3, y: .3, width: .35, height: .35, rotation: 0 }));
   // Handle order matches the selector: nw, ne, se, sw corners, then n, e, s, w edges.
   const handleDelta = [[-1, -1], [1, -1], [1, 1], [-1, 1], [0, -1], [1, 0], [0, 1], [-1, 0]];
   for (const [index, [dx, dy]] of handleDelta.entries()) {
     await resetRegion();
     const before = await selectedRegion();
-    const handle = await studio.locator(`.region-handle[data-handle="${index}"]`).boundingBox();
+    const handle = await paintedBounds(`.region-handle[data-handle="${index}"]`);
     const push = 34;
     await drag(handle.x + handle.width / 2, handle.y + handle.height / 2,
       handle.x + handle.width / 2 + dx * push, handle.y + handle.height / 2 + dy * push);
@@ -413,7 +419,7 @@ try {
 
   // The rotation handle turns the selection about its own centre.
   await resetRegion();
-  const grip = await studio.locator('.region-rotation-handle').boundingBox();
+  const grip = await paintedBounds('.region-rotation-handle');
   await drag(grip.x + grip.width / 2, grip.y + grip.height / 2, grip.x + grip.width / 2 + 70, grip.y + grip.height / 2);
   const turned = await selectedRegion();
   assert.ok(Math.abs(turned.rotation) > 2, 'dragging the rotation handle rotates the region');
@@ -422,9 +428,8 @@ try {
 
   // Resizing a rotated region works in the region's own axes.
   await studio.evaluate(() => window.cameraStudio.regionSelector.setRegion({ x: .32, y: .32, width: .3, height: .3, rotation: 30 }));
-  await settle();
   const rotatedBefore = await selectedRegion();
-  const eastHandle = await studio.locator('.region-handle[data-handle="5"]').boundingBox();
+  const eastHandle = await paintedBounds('.region-handle[data-handle="5"]');
   const outward = { x: Math.cos(rotatedBefore.rotation * Math.PI / 180), y: Math.sin(rotatedBefore.rotation * Math.PI / 180) };
   await drag(eastHandle.x + eastHandle.width / 2, eastHandle.y + eastHandle.height / 2,
     eastHandle.x + eastHandle.width / 2 + outward.x * 60, eastHandle.y + eastHandle.height / 2 + outward.y * 60);
@@ -436,7 +441,7 @@ try {
 
   // Escape cancels an unfinished gesture instead of committing it.
   const escapeStart = await selectedRegion();
-  const dragBox = await studio.locator('#atmosphere-region-overlay').boundingBox();
+  const dragBox = await paintedBounds('#atmosphere-region-overlay');
   await studio.mouse.move(dragBox.x + dragBox.width * .4, dragBox.y + dragBox.height * .4);
   await studio.mouse.down();
   await studio.mouse.move(dragBox.x + dragBox.width * .6, dragBox.y + dragBox.height * .6, { steps: 4 });

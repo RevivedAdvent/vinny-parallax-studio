@@ -11,8 +11,13 @@ permissions:
 
 jobs:
   check:
+    name: ${{ matrix.suite }}
     runs-on: ubuntu-24.04
     timeout-minutes: 40
+    strategy:
+      fail-fast: false
+      matrix:
+        suite: [Editor, MP4 export]
 
     steps:
       - uses: actions/checkout@v7
@@ -24,17 +29,21 @@ jobs:
           cache: npm
       - run: npm ci
       - name: Build and unit tests
+        if: matrix.suite == 'Editor'
         run: |
           npm run build
           npm test
-      - name: Install Chromium and FFmpeg
+      - name: Install Chromium
+        run: npx playwright install --with-deps chromium
+      - name: Install FFmpeg
+        if: matrix.suite == 'MP4 export'
         run: |
           if ! command -v ffmpeg >/dev/null || ! command -v ffprobe >/dev/null; then
             sudo apt-get update
             sudo apt-get install -y --no-install-recommends ffmpeg
           fi
-          npx playwright install --with-deps chromium
       - name: Production render and browser workflows
+        if: matrix.suite == 'Editor'
         run: |
           npm run test:production
           npm run test:browser
@@ -47,8 +56,10 @@ jobs:
           npm run test:timeline-browser
           npm run test:atmosphere-browser
       - name: Export controls and cancellation
+        if: matrix.suite == 'Editor'
         run: npm run test:export-ui -- --cancel-only
       - name: H.264 export and preview parity
+        if: matrix.suite == 'MP4 export'
         run: |
           node scripts/export-server.mjs --check
           npm run test:export-e2e
