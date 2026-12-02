@@ -233,6 +233,8 @@ try {
   await opacityInput.fill('100');
   await opacityInput.dispatchEvent('change');
   await page.waitForFunction(id => window.cameraStudio.getState().config.layers.find(layer => layer.id === id).opacity === 1, selectedId);
+  // The canvas overlay redraws on the next animation frame.
+  await page.waitForFunction(() => document.querySelectorAll('.sel-outline').length === 1);
   assert.equal(await page.locator('.sel-outline').count(), 1, 'the selection box is drawn');
   assert.equal(await page.locator('.sel-handle').count(), 4, 'four corner handles are drawn');
   assert.equal(await page.locator('.sel-rotate').count(), 1, 'a rotation handle is drawn');
@@ -315,7 +317,7 @@ try {
   // ---- clicking empty canvas clears, arrow keys nudge ----
   box = await canvasBox();
   await page.mouse.click(box.x + 6, box.y + 6);
-  await page.waitForFunction(() => !document.querySelector('#layer-list .layer-row.selected'));
+  await page.waitForFunction(() => !document.querySelector('#layer-list .layer-row.selected, .sel-outline'));
   assert.equal(await page.locator('.sel-outline').count(), 0, 'clicking empty canvas clears the selection');
   await page.mouse.click(box.x + box.width / 2, box.y + box.height / 2);
   await page.waitForSelector('#layer-list .layer-row.selected');
